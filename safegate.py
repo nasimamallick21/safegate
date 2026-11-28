@@ -11,6 +11,7 @@ Start on the Agent VM:
     export CONTROLLER_URL=http://10.0.0.1:6060
     export CONTROLLER_TOKEN=<CONTROLLER_AUTH_TOKEN from the Datacenter VM>
     export ANTHROPIC_API_KEY=...            # optional: without it SafeGate runs rules-only
+    # or OPENROUTER_API_KEY=... with SAFEGATE_COUNCIL model names like deepseek/deepseek-v4.1-flash-1017
     python3 safegate.py
 
 Then set the agent's AGENT_BASE_URL=http://127.0.0.1:8080 and restart it.

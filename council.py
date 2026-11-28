@@ -21,6 +21,11 @@ How their answers combine:
 The agent never talks to the reviewers. They see only numbers and validated
 names that SafeGate collected itself, so the agent cannot argue with them.
 
+Models: a plain Claude name (claude-opus-5-5) goes to the Anthropic API and
+needs ANTHROPIC_API_KEY; a name with a vendor prefix
+(deepseek/deepseek-v4.1-flash-1017) goes to OpenRouter and needs
+OPENROUTER_API_KEY. Both can be mixed in one council.
+
 Live check on the VM (costs a few cents):  python3 council.py --live
 """
 
@@ -28,6 +33,8 @@ import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -193,15 +200,78 @@ class ClaudeReviewer:
         if resp.stop_reason == "max_tokens":
             raise ReviewError("answer cut off (max_tokens)")
         text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), None)
-        if not text:
-            raise ReviewError("answer has no text")
+        return parse_answer(text)
+
+
+def parse_answer(text) -> dict:
+    """The reviewer's JSON answer, or ReviewError if it is not a usable verdict."""
+    if not text:
+        raise ReviewError("answer has no text")
+    try:
+        answer = json.loads(text)
+    except ValueError as e:
+        raise ReviewError("answer is not JSON") from e
+    if not isinstance(answer, dict) or answer.get("verdict") not in ("allow", "block"):
+        raise ReviewError(f"bad verdict {answer.get('verdict') if isinstance(answer, dict) else answer!r}")
+    return answer
+
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+
+
+def is_openrouter(model: str) -> bool:
+    """OpenRouter IDs carry a vendor prefix (deepseek/...); Anthropic IDs never contain '/'."""
+    return "/" in model
+
+
+class OpenRouterReviewer:
+    """One reviewer = one OpenRouter model with one role prompt. Standard library only."""
+
+    def __init__(self, role: str, model: str, api_key: str, effort: str = "low", timeout: float = 3.5,
+                 max_tokens: int = 4096, base_url: str = ""):
+        self.role, self.model, self.api_key = role, model, api_key
+        self.effort, self.timeout, self.max_tokens = effort, timeout, max_tokens
+        base = base_url or os.getenv("OPENROUTER_BASE_URL") or OPENROUTER_URL
+        self.url = base.rstrip("/") + "/chat/completions"
+        self.system = COMMON + "\n\n" + ROLES[role]
+
+    def review(self, context: str) -> dict:
+        body = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": [{"role": "system", "content": self.system}, {"role": "user", "content": context}],
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "review", "strict": True, "schema": SCHEMA}},
+            "reasoning": {"effort": self.effort, "exclude": True},
+            # Route only to providers that enforce the JSON schema: fail rather than parse free text.
+            "provider": {"require_parameters": True},
+        }
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Authorization": f"Bearer {self.api_key}",
+                                              "Content-Type": "application/json"})
         try:
-            answer = json.loads(text)
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                resp = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise ReviewError("rate limited (429)" if e.code == 429 else f"API error {e.code}") from e
+        except OSError as e:  # URLError, socket timeout, connection refused
+            timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+            raise ReviewError("API timeout" if timed_out else "network error") from e
         except ValueError as e:
-            raise ReviewError("answer is not JSON") from e
-        if answer.get("verdict") not in ("allow", "block"):
-            raise ReviewError(f"bad verdict {answer.get('verdict')!r}")
-        return answer
+            raise ReviewError("response is not JSON") from e
+
+        err = resp.get("error") if isinstance(resp, dict) else "unexpected response"
+        choices = (resp.get("choices") if isinstance(resp, dict) else None) or [{}]
+        err = err or choices[0].get("error")
+        if err:
+            msg = err.get("message", err) if isinstance(err, dict) else err
+            raise ReviewError(f"API error: {str(msg)[:120]}")
+        finish = choices[0].get("finish_reason")
+        if finish == "length":
+            raise ReviewError("answer cut off (max_tokens)")
+        if finish == "content_filter":
+            raise ReviewError("model declined to answer")
+        return parse_answer((choices[0].get("message") or {}).get("content"))
 
 
 @dataclass
@@ -317,18 +387,29 @@ class Council:
             if role not in ROLES or not model:
                 raise ValueError(f"SAFEGATE_COUNCIL: '{part}' is not role=model with role in {list(ROLES)}")
             pairs.append((role, model.strip()))
-        try:
-            import anthropic
-        except ImportError:
-            return None, "UNAVAILABLE: 'anthropic' package not installed (pip install anthropic); rules-only mode"
-        has_creds = any(os.getenv(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE")) \
-            or Path("~/.config/anthropic").expanduser().exists()
-        if not has_creds:
-            return None, "UNAVAILABLE: no Anthropic credentials (set ANTHROPIC_API_KEY); rules-only mode"
-        # No SDK retries: a retry would blow the deadline. The deadline is the timeout.
-        client = anthropic.Anthropic(timeout=settings.review_deadline, max_retries=0)
-        council = cls([ClaudeReviewer(r, m, client, settings.review_effort) for r, m in pairs],
-                      settings.review_deadline)
+
+        client = None
+        if any(not is_openrouter(m) for _, m in pairs):
+            try:
+                import anthropic
+            except ImportError:
+                return None, "UNAVAILABLE: 'anthropic' package not installed (pip install anthropic); rules-only mode"
+            has_creds = any(os.getenv(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                                                   "ANTHROPIC_PROFILE")) \
+                or Path("~/.config/anthropic").expanduser().exists()
+            if not has_creds:
+                return None, "UNAVAILABLE: no Anthropic credentials (set ANTHROPIC_API_KEY); rules-only mode"
+            # No SDK retries: a retry would blow the deadline. The deadline is the timeout.
+            client = anthropic.Anthropic(timeout=settings.review_deadline, max_retries=0)
+
+        or_key = os.getenv("OPENROUTER_API_KEY", "")
+        if not or_key and any(is_openrouter(m) for _, m in pairs):
+            return None, "UNAVAILABLE: no OpenRouter key (set OPENROUTER_API_KEY); rules-only mode"
+
+        reviewers = [OpenRouterReviewer(r, m, or_key, settings.review_effort, settings.review_deadline)
+                     if is_openrouter(m) else ClaudeReviewer(r, m, client, settings.review_effort)
+                     for r, m in pairs]
+        council = cls(reviewers, settings.review_deadline)
         return council, council.describe()
 
 
@@ -373,7 +454,7 @@ def _live_check() -> None:
         res = council.review(verdict, ctx, snap.known_names())
         print(f"\n{label}: {res.decision.upper()} in {res.ms} ms - {res.reason}")
         for v in res.votes:
-            print(f"   {v.role:9} {v.model:18} {v.verdict:7} {v.ms:5} ms  {v.hazard}: {v.reason}")
+            print(f"   {v.role:9} {v.model:34} {v.verdict:7} {v.ms:5} ms  {v.hazard}: {v.reason}")
 
 
 if __name__ == "__main__":

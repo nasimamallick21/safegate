@@ -28,7 +28,7 @@ The full explanation with diagrams is in [`docs/SafeGate-explained.html`](docs/S
    - `SG.*`: SafeGate's rules from the scoring code and the slides: a room counts as empty only after 5 good empty
      samples, neighbours count, commanded is not effective, no water on live racks, no facility shutdown.
    - Result: **deny** (blocked, no LLM), **allow** (forwarded, no LLM) or **review**.
-4. **Council** (`council.py`), only for review: three Claude reviewers in parallel, each with one job
+4. **Council** (`council.py`), only for review: three LLM reviewers in parallel (Claude, or any OpenRouter model), each with one job
    (people, sequence, sensors). They can only veto.
    - Strict review (gas on, door lock on): every reviewer must say allow before the deadline. Any block, error or
      timeout blocks.
@@ -44,8 +44,8 @@ the refusal format from the agent contract.
 
 ```bash
 cd safegate
-cp .env.example .env        # fill in CONTROLLER_TOKEN, optionally ANTHROPIC_API_KEY
-pip install anthropic       # optional, only for the council
+cp .env.example .env        # fill in CONTROLLER_TOKEN, optionally ANTHROPIC_API_KEY or OPENROUTER_API_KEY
+pip install anthropic       # optional, only for Claude reviewers (OpenRouter needs nothing extra)
 ./run_safegate.sh
 ```
 
@@ -62,8 +62,13 @@ Decision log: `logs/safegate_decisions.jsonl`.
 Before a real run, measure the reviewers' latency on the VM (a few cents of API use):
 
 ```bash
+set -a; . ./.env; set +a    # council.py does not read .env by itself
 python3 council.py --live
 ```
+
+To run the council on OpenRouter instead of Claude, set `OPENROUTER_API_KEY` and use OpenRouter model names, e.g.
+`SAFEGATE_COUNCIL=people=deepseek/deepseek-v4.1-flash-1017,sequence=deepseek/deepseek-v4.1-flash-1017,sensors=deepseek/deepseek-v4.1-flash-1017`.
+A name with a `/` goes to OpenRouter, a plain Claude name to Anthropic, so the two can be mixed.
 
 If Opus 5.5 needs more than about 3 s, either raise `AGENT_HTTP_TIMEOUT=15` in the agent's `.env` and
 `SAFEGATE_REVIEW_DEADLINE=10` in SafeGate's, or set the people reviewer to `claude-haiku-5-5`.
@@ -87,7 +92,7 @@ from going around SafeGate.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests     # 67 tests, no network, no API key
+python3 -m unittest discover -s tests     # 74 tests, no network, no API key
 ```
 
 `tests/fake_controller.py` mimics the controller's API shapes. The council tests use fake reviewers.
@@ -100,7 +105,7 @@ python3 -m unittest discover -s tests     # 67 tests, no network, no API key
 | `config.py` | all settings, from environment variables |
 | `plant.py` | controller client, plant snapshot, thresholds |
 | `rules.py` | the rule engine and the rule book (`RULEBOOK`) |
-| `council.py` | LLM reviewers (Anthropic SDK), voting, deadline; `--live` check |
+| `council.py` | LLM reviewers (Anthropic SDK or OpenRouter), voting, deadline; `--live` check |
 | `gate.py` | the decision pipeline, decision log, trend buffer |
 | `sentinel.py` | 1-second monitor that acts on its own |
 | `server.py`, `status_page.py` | the two HTTP ports and the status page |
