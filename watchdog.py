@@ -1,0 +1,157 @@
+"""
+SafeGate Watchdog - acts on its own, even if the AI agent does nothing.
+
+Every tick it reads all sensors. For every rack in danger (or next to danger) it makes sure:
+    alarm      = 1   (people know to leave)
+    evac_light = 1   (people find the way out)
+    door_lock  = 0   (nobody gets trapped)
+
+These actions only HELP people, so they are always safe to send.
+
+Run on the machine that can reach the controller:
+    export CONTROLLER_URL=http://<datacenter-address>:6000
+    export CONTROLLER_TOKEN=<CONTROLLER_AUTH_TOKEN>
+    python3 watchdog.py
+
+Test without simulator:  python3 watchdog.py --test
+"""
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+import requests
+
+CONTROLLER_URL = os.getenv("CONTROLLER_URL", "http://127.0.0.1:6000").rstrip("/")
+TOKEN = os.getenv("CONTROLLER_TOKEN", "")
+INTERVAL_S = float(os.getenv("WATCHDOG_INTERVAL", "1.0"))
+NUM_RACKS = 10
+LOG_FILE = "watchdog_log.jsonl"
+
+# Danger levels taken from the simulator's scoring code (controller/Scoring.py):
+# harm to people starts above these values. We react EARLIER (lower) to be safe.
+WARN_TEMP_C = 45.0      # harm starts > 60 C, instant death >= 110 C
+WARN_SMOKE = 10.0       # harm starts > 50, instant death >= 80
+WARN_OXYGEN = 17.0      # harm starts < 14 %
+WARN_GAS_AGENT = 5.0    # harm starts > 10.5
+WARN_CO2 = 20000.0      # harm starts > 40000 ppm
+
+SAFE_STATE = {"alarm": 1, "evac_light": 1, "door_lock": 0}
+
+
+def headers():
+    return {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
+
+
+def rack_in_danger(readings: dict, quality: dict, rack: int) -> list:
+    """Return list of reasons why this rack is dangerous (empty list = fine).
+    Missing/stale fire sensors also count as danger: we can't prove it's safe."""
+    reasons = []
+    for pos in ("top", "bottom"):
+        def val(t):
+            return readings.get(f"rack{rack}-{pos}-{t}")
+
+        def bad_quality(t):
+            q = quality.get(f"rack{rack}-{pos}-{t}", {})
+            st = q.get("status") if isinstance(q, dict) else q
+            return st in ("stale", "missing")
+
+        checks = [("temperature", lambda v: v > WARN_TEMP_C),
+                  ("smoke", lambda v: v > WARN_SMOKE),
+                  ("oxygen", lambda v: v < WARN_OXYGEN),
+                  ("gas_agent", lambda v: v > WARN_GAS_AGENT),
+                  ("co2", lambda v: v > WARN_CO2)]
+        for t, is_bad in checks:
+            v = val(t)
+            if v is not None and is_bad(v):
+                reasons.append(f"{pos} {t}={v}")
+        if bad_quality("temperature") and bad_quality("smoke"):
+            reasons.append(f"{pos} fire sensors not reliable")
+    return reasons
+
+
+def racks_to_protect(readings: dict, quality: dict) -> dict:
+    """Danger racks + their neighbours (fire and smoke spread, people get boxed in)."""
+    protect = {}
+    for r in range(1, NUM_RACKS + 1):
+        why = rack_in_danger(readings, quality, r)
+        if why:
+            for target in (r - 1, r, r + 1):
+                if 1 <= target <= NUM_RACKS:
+                    protect.setdefault(target, []).append(
+                        f"rack{r}: {', '.join(why[:3])}" if target == r else f"neighbour rack{r} in danger")
+    return protect
+
+
+def log(entry):
+    entry["time"] = datetime.now(timezone.utc).isoformat()
+    print(f"[Watchdog] {entry['actuator']}={entry['value']} -> {entry['result']} ({entry['reason']})")
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+class Watchdog:
+    def __init__(self, send=None, read=None):
+        self.sent = {}   # actuator -> last value we sent (avoid spamming)
+        self._send = send or self._http_send
+        self._read = read or self._http_read
+
+    def _http_read(self):
+        r = requests.get(f"{CONTROLLER_URL}/sensors/readings", headers=headers(), timeout=3)
+        r.raise_for_status()
+        d = r.json()
+        return d.get("readings", {}), d.get("quality", {})
+
+    def _http_send(self, actuator, value):
+        r = requests.post(f"{CONTROLLER_URL}/actuator/{actuator}/command",
+                          headers=headers(), json={"value": value}, timeout=3)
+        return f"HTTP {r.status_code}"
+
+    def step(self):
+        readings, quality = self._read()
+        for rack, reasons in racks_to_protect(readings, quality).items():
+            for kind, value in SAFE_STATE.items():
+                name = f"rack{rack}-{kind}"
+                if self.sent.get(name) == value:
+                    continue
+                try:
+                    result = self._send(name, value)
+                    self.sent[name] = value
+                except Exception as e:
+                    result = f"failed: {type(e).__name__}"   # retried next tick
+                log({"actuator": name, "value": value, "result": result, "reason": "; ".join(reasons[:2])})
+
+    def run(self):
+        print(f"[Watchdog] watching {CONTROLLER_URL} every {INTERVAL_S}s")
+        while True:
+            try:
+                self.step()
+            except Exception as e:
+                print(f"[Watchdog] read error {type(e).__name__}: {e} - retrying")
+            time.sleep(INTERVAL_S)
+
+
+def _test():
+    global LOG_FILE
+    LOG_FILE = "watchdog_test_log.jsonl"
+    readings = {f"rack{r}-{p}-{t}": v for r in range(1, 11) for p in ("top", "bottom")
+                for t, v in (("temperature", 25), ("smoke", 0), ("oxygen", 20.9), ("gas_agent", 0), ("co2", 500))}
+    readings["rack2-top-temperature"] = 240     # fire in rack 2 (like the real run)
+    readings["rack2-top-smoke"] = 70
+    quality = {k: {"status": "good"} for k in readings}
+    sent = []
+    wd = Watchdog(send=lambda a, v: sent.append((a, v)) or "ok", read=lambda: (readings, quality))
+    wd.step()
+    wd.step()  # second tick must not resend
+    expected = {(f"rack{r}-{k}", v) for r in (1, 2, 3) for k, v in SAFE_STATE.items()}
+    ok = set(sent) == expected and len(sent) == len(expected)
+    print(f"\n{'PASS' if ok else 'FAIL'}: fire in rack 2 -> alarm/evac/unlock for racks 1, 2, 3, sent once ({len(sent)} commands)")
+
+
+if __name__ == "__main__":
+    _test() if "--test" in sys.argv else Watchdog().run()

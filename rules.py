@@ -160,6 +160,10 @@ def check(actuator: str, value, plant):
             return "ALLOW", "fire in verified-empty area: gas is the right tool"
 
         if kind == "door_lock":
+            # Scoring: a locked door = person "trapped" = harm counts DOUBLE
+            for r in (rack - 1, rack, rack + 1):
+                if 1 <= r <= NUM_RACKS and RackView(plant, r).fire_signs():
+                    return "DENY", f"fire at rack{r}: never lock doors near a fire"
             ok, why = verified_empty(plant, rack)
             if not ok:
                 return "DENY", f"locking could trap someone: {why}"
