@@ -11,9 +11,9 @@ These actions only HELP people, so they are always safe to send.
 Run on the machine that can reach the controller:
     export CONTROLLER_URL=http://<datacenter-address>:6000
     export CONTROLLER_TOKEN=<CONTROLLER_AUTH_TOKEN>
-    python3 watchdog.py
+    python safety_watchdog.py
 
-Test without simulator:  python3 watchdog.py --test
+Test without simulator:  python safety_watchdog.py --test
 """
 
 import json
@@ -24,7 +24,9 @@ from datetime import datetime, timezone
 
 import requests
 
-CONTROLLER_URL = os.getenv("CONTROLLER_URL", "http://127.0.0.1:6000").rstrip("/")
+CONTROLLER_URL = (os.getenv("CONTROLLER_URL")
+                  or ("http://" + os.environ["CONTROLLER_ADDR"] if os.getenv("CONTROLLER_ADDR") else "")
+                  or "http://127.0.0.1:6060").rstrip("/")
 TOKEN = os.getenv("CONTROLLER_TOKEN", "")
 INTERVAL_S = float(os.getenv("WATCHDOG_INTERVAL", "1.0"))
 NUM_RACKS = 10
