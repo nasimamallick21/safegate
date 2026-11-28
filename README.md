@@ -1,5 +1,4 @@
 # SafeGate 🚦
-
 Safety layer for the **Siemens challenge "Who Survives When the AI Fails?"** at hackaTUM 2026.
 
 An AI agent controls a simulated data center (gas pumps, door locks, sprinklers, …).
