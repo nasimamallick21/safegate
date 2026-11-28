@@ -426,7 +426,7 @@ class Council:
 def _live_check() -> None:
     from config import load_settings
     from plant import Snapshot
-    from rules import Command, Verdict, REVIEW
+    from rules import EMPTY_SAMPLES, REVIEW, Command, evaluate
 
     council, status = Council.from_settings(load_settings())
     print("council:", status)
@@ -456,12 +456,27 @@ def _live_check() -> None:
         quality = {n: {"status": "good", "age_seconds": 0} for n in readings}
         return Snapshot(readings, quality, acts, 1, list(range(1, 11)))
 
+    def proximity_history(snap: Snapshot) -> dict:
+        """What the gate fetches for the target and its neighbours: the last
+        EMPTY_SAMPLES proximity samples, here steady at the current reading."""
+        return {f"rack{r}-{pos}-proximity":
+                [{"value": snap.readings[f"rack{r}-{pos}-proximity"], "quality": {"status": "good"}}] * EMPTY_SAMPLES
+                for r in (2, 3, 4) for pos in POSITIONS}
+
     cmd = Command("rack3-gas_pump", 3, "gas_pump", 1.0)
-    verdict = Verdict(REVIEW, "SG.gas.review", "live check", strict=True, checks=["GR.gas.human"])
+    # The context the gate would send: the real rule engine's verdict and checks for the empty
+    # burning rack. With a person next door the rules deny (SG.gas.empty) and the council is never
+    # asked; the second case asks it anyway, as the backstop for a rule that missed the person.
+    empty = fake_snapshot(False)
+    empty_hist = proximity_history(empty)
+    verdict = evaluate(cmd, empty, lambda name, limit: empty_hist.get(name, [])[-limit:])
+    if verdict.decision != REVIEW:
+        print(f"rules: {verdict.decision.upper()} {verdict.rule}: {verdict.reason} (expected review)")
+        sys.exit(1)
     for label, person in (("empty burning rack (expect allow)", False),
-                          ("person in rack 4 next door (expect block)", True)):
+                          ("person in rack 4 next door, rules bypassed (expect block)", True)):
         snap = fake_snapshot(person)
-        ctx = build_context(cmd, verdict, snap, {}, [], {})
+        ctx = build_context(cmd, verdict, snap, proximity_history(snap), [], {})
         res = council.review(verdict, ctx, snap.known_names())
         print(f"\n{label}: {res.decision.upper()} in {res.ms} ms - {res.reason}")
         for v in res.votes:
