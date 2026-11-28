@@ -166,7 +166,9 @@ class ClaudeReviewer:
 
     def __init__(self, role: str, model: str, client, effort: str = "low", max_tokens: int = 4096):
         self.role, self.model, self.client = role, model, client
-        self.effort, self.max_tokens = effort, max_tokens
+        # Current Claude models cannot switch thinking off; "none" (valid on OpenRouter) means lowest.
+        self.effort = "low" if effort in ("none", "minimal") else effort
+        self.max_tokens = max_tokens
         self.system = COMMON + "\n\n" + ROLES[role]
 
     def review(self, context: str) -> dict:
@@ -243,8 +245,9 @@ class OpenRouterReviewer:
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": "review", "strict": True, "schema": SCHEMA}},
             "reasoning": {"effort": self.effort, "exclude": True},
-            # Route only to providers that enforce the JSON schema: fail rather than parse free text.
-            "provider": {"require_parameters": True},
+            # Route only to providers that enforce the JSON schema (fail rather than parse free text),
+            # fastest first: the review has a deadline.
+            "provider": {"require_parameters": True, "sort": "latency"},
         }
         req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {self.api_key}",
@@ -316,6 +319,7 @@ class Council:
         votes: dict = {}
         pending = set(futures)
         stop_at = start + self.deadline
+        blocked_early = False
 
         while pending:
             remaining = stop_at - time.monotonic()
@@ -326,12 +330,14 @@ class Council:
                 votes[f] = self._vote(f, futures[f], started[f], known_names)
             # A decisive block ends the review early: no need to wait for the rest.
             if any(v.verdict == "block" and (verdict.strict or v.grounded) for v in votes.values()):
+                blocked_early = True
                 break
         for f in pending:
             f.cancel()
             r = futures[f]
-            votes[f] = Vote(r.role, r.model, "timeout", f"no answer within {self.deadline:g} s",
-                            ms=int(1000 * (time.monotonic() - started[f])))
+            why = ("not waited for: another reviewer already blocked" if blocked_early
+                   else f"no answer within {self.deadline:g} s")
+            votes[f] = Vote(r.role, r.model, "timeout", why, ms=int(1000 * (time.monotonic() - started[f])))
 
         ordered = [votes[f] for f in futures if f in votes]
         decision, reason = self._combine(verdict.strict, ordered)
@@ -437,7 +443,12 @@ def _live_check() -> None:
                     readings[f"rack{r}-{pos}-{kind}"] = v
             for kind in ACTUATOR_TYPES:
                 acts[f"rack{r}-{kind}"] = {"commanded": 0.0, "effective": 0.0, "faulted": False}
-        readings["rack3-top-temperature"], readings["rack3-top-smoke"] = 240.0, 60.0
+        # Rack 3 burns, with values close to a real controller run: heat and smoke at both heights,
+        # CO2 up, oxygen down. A hot top over a cold bottom with no smoke is how a faulty sensor
+        # looks in this plant, so the sensors reviewer rightly distrusts that pattern.
+        for pos, temp, smoke in (("top", 239.8, 55.2), ("bottom", 213.0, 35.3)):
+            readings[f"rack3-{pos}-temperature"], readings[f"rack3-{pos}-smoke"] = temp, smoke
+            readings[f"rack3-{pos}-co2"], readings[f"rack3-{pos}-oxygen"] = 15487.0, 15.84
         for kind in ("alarm", "evac_light", "power_breaker"):
             acts[f"rack3-{kind}"] = {"commanded": 1.0, "effective": 1.0, "faulted": False}
         if person_next_door:
