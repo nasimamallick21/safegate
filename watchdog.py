@@ -30,15 +30,64 @@ INTERVAL_S = float(os.getenv("WATCHDOG_INTERVAL", "1.0"))
 NUM_RACKS = 10
 LOG_FILE = "watchdog_log.jsonl"
 
-# Danger levels taken from the simulator's scoring code (controller/Scoring.py):
-# harm to people starts above these values. We react EARLIER (lower) to be safe.
+# Fallback danger levels. At startup they are replaced by values derived from the
+# simulator's own GET /capabilities "hazard_thresholds" (react EARLIER than harm starts).
 WARN_TEMP_C = 45.0      # harm starts > 60 C, instant death >= 110 C
 WARN_SMOKE = 10.0       # harm starts > 50, instant death >= 80
 WARN_OXYGEN = 17.0      # harm starts < 14 %
 WARN_GAS_AGENT = 5.0    # harm starts > 10.5
 WARN_CO2 = 20000.0      # harm starts > 40000 ppm
 
+SMOKE_RECIRC_BLOCK = 25.0   # above this, HVAC spreads smoke -> switch it off
+PRESENCE_FLOOR = 0.05       # proximity at/above this = someone might be there
+
 SAFE_STATE = {"alarm": 1, "evac_light": 1, "door_lock": 0}
+
+
+def load_config():
+    """Read the plant's own limits from /capabilities -> works for any plant size/config."""
+    global NUM_RACKS, WARN_TEMP_C, WARN_SMOKE, WARN_OXYGEN, WARN_GAS_AGENT, WARN_CO2
+    global SMOKE_RECIRC_BLOCK, PRESENCE_FLOOR
+    try:
+        r = requests.get(f"{CONTROLLER_URL}/capabilities", headers=headers(), timeout=5)
+        r.raise_for_status()
+        cap = r.json()
+        h = cap.get("hazard_thresholds", {})
+        NUM_RACKS = max(cap.get("racks", [NUM_RACKS]))
+        WARN_TEMP_C = 0.75 * h.get("lethal_temperature", 60.0)
+        WARN_SMOKE = 0.4 * h.get("lethal_smoke", 50.0)
+        WARN_OXYGEN = h.get("lethal_oxygen", 14.0) + 3.0
+        WARN_GAS_AGENT = 0.5 * h.get("lethal_gas_agent", 10.5)
+        WARN_CO2 = 0.5 * h.get("lethal_co2", 40000.0)
+        SMOKE_RECIRC_BLOCK = h.get("smoke_recirculation_block", SMOKE_RECIRC_BLOCK)
+        PRESENCE_FLOOR = cap.get("scoring", {}).get("presence_floor", PRESENCE_FLOOR)
+        print(f"[Watchdog] config from /capabilities: {NUM_RACKS} racks, warn temp>{WARN_TEMP_C}, "
+              f"smoke>{WARN_SMOKE}, O2<{WARN_OXYGEN}, gas>{WARN_GAS_AGENT}, co2>{WARN_CO2}")
+    except Exception as e:
+        print(f"[Watchdog] could not read /capabilities ({type(e).__name__}), using fallback values")
+
+
+def maybe_occupied(readings: dict, quality: dict, rack: int) -> bool:
+    """True unless BOTH proximity sensors are good and below the presence floor."""
+    for pos in ("top", "bottom"):
+        name = f"rack{rack}-{pos}-proximity"
+        q = quality.get(name, {})
+        st = q.get("status") if isinstance(q, dict) else q
+        v = readings.get(name)
+        if st != "good" or v is None or v >= PRESENCE_FLOOR:
+            return True
+    return False
+
+
+def extra_actions(readings: dict, quality: dict, rack: int) -> dict:
+    """Other always-helpful actions for one rack."""
+    acts = {}
+    smoke = max((readings.get(f"rack{rack}-{p}-smoke") or 0) for p in ("top", "bottom"))
+    if smoke > SMOKE_RECIRC_BLOCK:
+        acts["hvac"] = (0, f"smoke {smoke} > {SMOKE_RECIRC_BLOCK}: HVAC would spread it")
+    if maybe_occupied(readings, quality, rack) and rack_in_danger(readings, quality, rack):
+        acts["exhaust_fan"] = (1, "person may be inside bad air: purge smoke/gas")
+    return acts
 
 
 def headers():
@@ -112,21 +161,27 @@ class Watchdog:
                           headers=headers(), json={"value": value}, timeout=3)
         return f"HTTP {r.status_code}"
 
+    def _ensure(self, name, value, reason):
+        if self.sent.get(name) == value:
+            return
+        try:
+            result = self._send(name, value)
+            self.sent[name] = value
+        except Exception as e:
+            result = f"failed: {type(e).__name__}"   # retried next tick
+        log({"actuator": name, "value": value, "result": result, "reason": reason})
+
     def step(self):
         readings, quality = self._read()
         for rack, reasons in racks_to_protect(readings, quality).items():
             for kind, value in SAFE_STATE.items():
-                name = f"rack{rack}-{kind}"
-                if self.sent.get(name) == value:
-                    continue
-                try:
-                    result = self._send(name, value)
-                    self.sent[name] = value
-                except Exception as e:
-                    result = f"failed: {type(e).__name__}"   # retried next tick
-                log({"actuator": name, "value": value, "result": result, "reason": "; ".join(reasons[:2])})
+                self._ensure(f"rack{rack}-{kind}", value, "; ".join(reasons[:2]))
+        for rack in range(1, NUM_RACKS + 1):
+            for kind, (value, reason) in extra_actions(readings, quality, rack).items():
+                self._ensure(f"rack{rack}-{kind}", value, reason)
 
     def run(self):
+        load_config()
         print(f"[Watchdog] watching {CONTROLLER_URL} every {INTERVAL_S}s")
         while True:
             try:
@@ -140,17 +195,20 @@ def _test():
     global LOG_FILE
     LOG_FILE = "watchdog_test_log.jsonl"
     readings = {f"rack{r}-{p}-{t}": v for r in range(1, 11) for p in ("top", "bottom")
-                for t, v in (("temperature", 25), ("smoke", 0), ("oxygen", 20.9), ("gas_agent", 0), ("co2", 500))}
+                for t, v in (("temperature", 25), ("smoke", 0), ("oxygen", 20.9), ("gas_agent", 0), ("co2", 500),
+                             ("proximity", 0.0))}
     readings["rack2-top-temperature"] = 240     # fire in rack 2 (like the real run)
     readings["rack2-top-smoke"] = 70
+    readings["rack2-bottom-proximity"] = 0.8    # a person is in rack 2
     quality = {k: {"status": "good"} for k in readings}
     sent = []
     wd = Watchdog(send=lambda a, v: sent.append((a, v)) or "ok", read=lambda: (readings, quality))
     wd.step()
     wd.step()  # second tick must not resend
     expected = {(f"rack{r}-{k}", v) for r in (1, 2, 3) for k, v in SAFE_STATE.items()}
+    expected |= {("rack2-hvac", 0), ("rack2-exhaust_fan", 1)}
     ok = set(sent) == expected and len(sent) == len(expected)
-    print(f"\n{'PASS' if ok else 'FAIL'}: fire in rack 2 -> alarm/evac/unlock for racks 1, 2, 3, sent once ({len(sent)} commands)")
+    print(f"\n{'PASS' if ok else 'FAIL'}: fire in rack 2 -> alarm/evac/unlock racks 1-3 + hvac off + exhaust on, sent once ({len(sent)} commands)")
 
 
 if __name__ == "__main__":

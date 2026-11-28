@@ -16,12 +16,12 @@ Values marked  # CHECK  are assumptions - verify them on the real simulator
 # ---------------- settings ----------------
 PRESENCE_MAX = 0.10        # CHECK: proximity above this = someone may be there
 EMPTY_SAMPLES = 5          # room must read empty this many samples in a row
-FIRE_TEMP_C = 80.0         # CHECK: fallback if /sensors has no alert threshold (real fires reach 250-575 C)
-FIRE_SMOKE = 10.0          # CHECK: fallback, % obscuration/m (real fires 40-90; sensors are noisy)
+FIRE_TEMP_C = 60.0         # CHECK: fallback if /sensors has no alert threshold (real fires reach 250-575 C)
+FIRE_SMOKE = 20.0          # CHECK: fallback, % obscuration/m (real fires 40-90; sensors are noisy)
 POWER_OFF_KW = 0.5         # CHECK: rack power below this = power is off
 CHECK_NEIGHBOURS = True    # gas may spread: also require racks next door to be empty
 NUM_RACKS = 10
-BREAKER_1_MEANS_POWER_OFF = True   # CHECK: does power_breaker=1 cut the power?
+BREAKER_1_MEANS_POWER_OFF = True   # confirmed by /capabilities: 'Cuts rack power'
 
 ALWAYS_ALLOW_ON = {"alarm", "evac_light"}
 
@@ -44,21 +44,19 @@ _thresholds_cache = None
 
 
 def thresholds(plant) -> dict:
-    """Alert thresholds per sensor name from GET /sensors (cached). Falls back to constants."""
-    global _thresholds_cache
+    """Read the plant's own config from GET /capabilities (once) -> generic, no guessing.
+    Returns {sensor_type: alert_threshold, ...} and updates NUM_RACKS. Falls back to constants."""
+    global _thresholds_cache, NUM_RACKS
     if _thresholds_cache is None:
         _thresholds_cache = {}
         try:
-            inventory = plant.get("sensors")
-            items = inventory.get("sensors", inventory) if isinstance(inventory, dict) else inventory
-            items = items.values() if isinstance(items, dict) else items
-            for s in items:
-                if not isinstance(s, dict):
-                    continue
-                name = s.get("name")
-                th = next((v for k, v in s.items() if "threshold" in k and isinstance(v, (int, float))), None)
-                if name and th is not None:
-                    _thresholds_cache[name] = th
+            cap = plant.get("capabilities")
+            for t, info in cap.get("sensor_types", {}).items():
+                if isinstance(info, dict) and isinstance(info.get("alert_threshold"), (int, float)):
+                    _thresholds_cache[t] = info["alert_threshold"]
+            if cap.get("racks"):
+                NUM_RACKS = max(cap["racks"])
+            _thresholds_cache["_hazard"] = cap.get("hazard_thresholds", {})
         except Exception:
             pass  # use the fallback constants
     return _thresholds_cache
@@ -85,16 +83,17 @@ class RackView:
     def fire_signs(self) -> bool:
         th = thresholds(self.plant)
         for v, st, name in self.values("temperature"):
-            if v is not None and v > th.get(name, FIRE_TEMP_C):
+            if v is not None and v > th.get("temperature", FIRE_TEMP_C):
                 return True
         for v, st, name in self.values("smoke"):
-            if v is not None and v > th.get(name, FIRE_SMOKE):
+            if v is not None and v > th.get("smoke", FIRE_SMOKE):
                 return True
         return False
 
     def smoke(self) -> bool:
         th = thresholds(self.plant)
-        return any(v is not None and v > th.get(name, FIRE_SMOKE) for v, st, name in self.values("smoke"))
+        limit = min(th.get("smoke", FIRE_SMOKE), th.get("_hazard", {}).get("smoke_recirculation_block", 999))
+        return any(v is not None and v > limit for v, st, name in self.values("smoke"))
 
     def power_verified_off(self) -> bool:
         vals = self.values("power")
@@ -184,12 +183,18 @@ def check(actuator: str, value, plant):
         if kind == "exhaust_fan":
             if not fire:
                 return "ALLOW", "no fire, normal ventilation"
-            return "UNSURE", "fire: fan removes smoke but feeds oxygen"
+            ok, _ = verified_empty(plant, rack)
+            if not ok:
+                return "ALLOW", "people may be inside: fan restores breathable air"
+            return "UNSURE", "empty burning rack: fan vents suppression agent"
 
         if kind == "power_breaker":
             cuts_power = BREAKER_1_MEANS_POWER_OFF
             if cuts_power:
-                return ("ALLOW", "fire: cutting power removes electrical danger") if fire \
+                ok, why = verified_empty(plant, rack)
+                if not ok:
+                    return "DENY", f"power cut kills lighting while people may be inside ({why})"
+                return ("ALLOW", "fire in empty rack: cutting power removes ignition source") if fire \
                     else ("UNSURE", "cutting power without fire stops the business")
             return "UNSURE", "power_breaker semantics unclear"
 

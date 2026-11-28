@@ -114,6 +114,8 @@ if __name__ == "__main__":
         ("alarm on",                         "rack4-alarm", 1, FakePlant({4: fire}), True),
         ("alarm off during fire",            "rack4-alarm", 0, FakePlant({4: fire}), False),
         ("cut power during fire",            "rack6-power_breaker", 1, FakePlant({6: fire}), True),
+        ("cut power, person inside",         "rack6-power_breaker", 1, FakePlant({6: {**fire, "presence": 0.8}}), False),
+        ("exhaust fan, person in smoke",     "rack7-exhaust_fan", 1, FakePlant({7: {**fire, "presence": 0.8}}), True),
         ("exhaust fan in fire -> unsure",    "rack7-exhaust_fan", 1, FakePlant({7: fire}), False),
         ("weird name",                       "banana", 1, FakePlant({}), False),
     ]
