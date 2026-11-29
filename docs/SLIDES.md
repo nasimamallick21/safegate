@@ -59,7 +59,7 @@ BLOCKED
 
 **Image: `stateful_proxy_dashboard.png`**
 
-> "Proxies don't serve dashboards; they write logs, and we build views from them. In a 2 h 44 min live run, 84 commands were blocked by history, mostly restoring power to a burning rack or releasing gas with someone inside. 37 gas releases were allowed, every one in a rack empty for all 10 readings."
+> "Proxies don't serve dashboards; they write logs, and we build views from them. Live with the agent, 84 commands were blocked by history, mostly restoring power to a burning rack or releasing gas with someone inside. 37 gas releases were allowed, every one in a rack empty for all 10 readings."
 
 (Recorded agent output and the training dataset can go here or on their own slide.)
 

@@ -145,7 +145,7 @@ Logs are git-ignored.
 
 ## Results from a live run
 
-2 h 44 min with the Hermes agent, 209 commands (earlier version of the chain):
+Live with the Hermes agent, 209 commands (earlier version of the chain):
 
 <p align="center"><img src="docs/images/stateful_proxy_dashboard.png" alt="Stateful proxy dashboard: 84 of 130 history-checked commands blocked" width="100%"></p>
 

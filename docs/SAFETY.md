@@ -70,7 +70,7 @@ A modified action still goes through the whole chain. The extended sprinkler com
 
 ## 6. What we observed
 
-From a 2 h 44 min live run with the Hermes agent (209 commands, earlier version of the chain):
+From live sessions with the Hermes agent (209 commands, earlier version of the chain):
 
 - 130 commands needed the sensor history; **84 of them were blocked**.
 - Main reasons: the rack was still burning or wet (68), or a person may have been in the rack (14).

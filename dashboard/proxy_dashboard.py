@@ -83,8 +83,8 @@ def draw(rows, out, title_extra=""):
     mins = int((end - start).total_seconds() // 60)
 
     fig.text(0.05, 0.94, "Stateful proxy: decisions from sensor history", fontsize=30, weight="bold")
-    fig.text(0.05, 0.895, f"Live run with the Hermes agent, {mins // 60} h {mins % 60:02d} min, "
-                          f"{len(rows)} agent commands{title_extra}. Built from the proxy's log only.",
+    fig.text(0.05, 0.895, f"Live with the Hermes agent: {len(rows)} agent commands{title_extra}. "
+                          f"Built from the proxy's log only.",
              fontsize=15, color=INK2)
 
     # ---- KPI row
