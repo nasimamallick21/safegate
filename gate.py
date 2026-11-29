@@ -4,12 +4,15 @@ SafeGate's own sentinel, goes through Gate.decide():
 
     1. validate      name, rack and value                     -> deny on error
     2. read plant    fresh readings + actuators (2 requests)  -> fail closed
-    3. rules         GR (controller guardrails) + SG rules    -> allow / deny / review
-    4. council       only for "review": LLM reviewers veto    -> block / allow
-    5. re-check      fresh read, rules again, right before sending
-                     (the plant moved while the council thought)
+    3. rules         GR (controller guardrails) + SG rules    -> deny = BLOCK
+    4. model         logistic regression on 266 features       -> p >= threshold = BLOCK
+                     (skipped only for commands that only protect people)
+    5. re-check      fresh read, rules again, right before sending consequential commands
     6. forward       POST to the controller with SafeGate's token
     7. log           one JSON line per decision, also shown on the status port
+
+A command reaches the plant only if the rules AND the model both say pass:
+two checks built in different ways (diverse redundancy).
 
 A blocked command never reaches the controller. The agent gets HTTP 200 with
 {"status": "blocked", ...}, the refusal format of the agent contract.
@@ -22,13 +25,16 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from council import build_context
+from model import PROX_HISTORY, model_inputs, raw_columns
 from plant import POSITIONS, ControllerError
-from rules import ALLOW, DENY, EMPTY_SAMPLES, REVIEW, Verdict, evaluate, parse_command
+from rules import ALLOW, DENY, HELPFUL, REVIEW, Verdict, evaluate, parse_command
 
 FLAP_LIMIT = 4          # value changes of one actuator ...
 FLAP_WINDOW_S = 60.0    # ... within this many seconds, from the agent
 RECHECK_AFTER_S = 0.5   # re-read the plant if the decision took longer than this
+# Commands that only protect people skip the model: blocking an alarm or an escape light would keep
+# people inside. The rules still check them. (The model would block about 10-19 % of these.)
+MODEL_EXEMPT = HELPFUL | {("gas_pump", False)}
 
 
 class DecisionLog:
@@ -50,6 +56,8 @@ class DecisionLog:
             self._entries.append(entry)
             self.counts[f"{entry['source']}_{entry['decision']}"] += 1
             self.counts[f"by_{entry['decided_by']}"] += 1
+            if entry["decision"] == "blocked":
+                self.counts[f"blocked_by_{entry['decided_by']}"] += 1
             try:
                 with self.path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(entry, default=str) + "\n")
@@ -94,10 +102,10 @@ class Trend:
 
 
 class Gate:
-    def __init__(self, controller, racks: list, council, log: DecisionLog, trend: Trend | None = None):
+    def __init__(self, controller, racks: list, model, log: DecisionLog, trend: Trend | None = None):
         self.controller = controller
         self.racks = racks
-        self.council = council
+        self.model = model           # model.LinearModel, or None for rules-only mode
         self.log = log
         self.trend = trend or Trend()
         self._send_lock = threading.Lock()     # one command at a time reaches the plant
@@ -134,23 +142,35 @@ class Gate:
                                          "the agent is oscillating")
             return self._block(entry, v, "rules", t0)
 
+        # Check 1: the hard-coded rules.
         verdict = evaluate(cmd, snap, self.controller.history)
         entry["checks"] = verdict.checks
+        entry["rules"] = verdict.decision
         if verdict.decision == DENY:
             return self._block(entry, verdict, "rules", t0)
 
+        # Check 2: the model. Both have to say pass.
         decided_by = "rules"
-        if verdict.decision == REVIEW:
-            if self.council is None:
-                decided_by = "rules-only"
-                entry["council"] = {"decision": "skipped", "reason": "council off: rules-only mode"}
-            else:
-                context = self._context(cmd, verdict, snap)
-                result = self.council.review(verdict, context, snap.known_names())
-                entry["council"] = result.as_dict()
-                if result.decision == "block":
-                    return self._block(entry, Verdict(DENY, verdict.rule, result.reason), "council", t0)
-                decided_by = "council"
+        if self.model is None:
+            entry["model"] = {"decision": "off"}
+            decided_by = "rules-only"
+        elif (cmd.kind, cmd.on) in MODEL_EXEMPT:
+            entry["model"] = {"decision": "skipped", "reason": "command only protects people"}
+        else:
+            try:
+                p, top = self.model.score(self._model_inputs(cmd, snap))
+            except (ControllerError, ValueError, KeyError) as e:
+                entry["model"] = {"decision": "error", "reason": str(e)}
+                return self._block(entry, Verdict(DENY, "ML.error", f"model input unavailable ({e}): fail closed",
+                                                  checks=verdict.checks), "model", t0)
+            t = self.model.threshold
+            entry["model"] = {"p_block": round(p, 4), "threshold": t,
+                              "decision": "block" if p >= t else "pass", "top": top}
+            if p >= t:
+                signals = ", ".join(name for name, _ in top) or "overall pattern"
+                return self._block(entry, Verdict(DENY, "ML.block", f"model: harm likely (p={p:.2f} >= {t:g}); "
+                                                  f"strongest signals: {signals}", checks=verdict.checks), "model", t0)
+            decided_by = "rules+model"
         return self._send(entry, cmd, verdict, decided_by, t0,
                           recheck=verdict.decision == REVIEW or time.monotonic() - t0 > RECHECK_AFTER_S)
 
@@ -197,14 +217,16 @@ class Gate:
                 q.popleft()
             return len(q) >= FLAP_LIMIT
 
-    def _context(self, cmd, verdict, snap) -> str:
-        racks = [cmd.rack] + snap.neighbours(cmd.rack)
+    def _model_inputs(self, cmd, snap) -> dict:
+        """The model's features for this command, from the snapshot and fresh proximity history.
+        A failed history read raises ControllerError: the caller blocks (fail closed)."""
         history = {}
-        for rid in racks:
-            for pos in POSITIONS:
-                name = f"rack{rid}-{pos}-proximity"
-                try:
-                    history[name] = self.controller.history(name, EMPTY_SAMPLES)
-                except ControllerError:
-                    history[name] = []
-        return build_context(cmd, verdict, snap, history, self.log.for_racks(racks), self.trend.series(racks))
+        for rid in (cmd.rack - 1, cmd.rack, cmd.rack + 1):
+            if rid in self.racks:
+                for pos in POSITIONS:
+                    name = f"rack{rid}-{pos}-proximity"
+                    history[name] = self.controller.history(name, PROX_HISTORY)
+        raw = raw_columns(snap.readings, snap.quality, snap.actuators, history, cmd.rack, self.racks)
+        commanded = snap.actuators.get(cmd.name, {}).get("commanded")
+        raw.update(cmd_actuator=cmd.kind, cmd_value=int(cmd.value), cmd_changes=int(commanded != cmd.value))
+        return model_inputs(raw)

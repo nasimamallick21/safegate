@@ -233,7 +233,7 @@ class RackView:
         return False, "both proximity sensors read empty with good quality"
 
     def summary(self) -> dict:
-        """Compact numbers for the status page, the trend buffer and the LLM."""
+        """Compact numbers for the status page, the trend buffer and the log."""
         present, why = self.presence()
         return {
             "rack": self.id,

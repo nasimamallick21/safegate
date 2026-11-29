@@ -38,9 +38,9 @@ MAX_BODY = 4096
 class App:
     """Everything the two servers share."""
 
-    def __init__(self, settings, gate, sentinel, council_status: str, capabilities: dict):
+    def __init__(self, settings, gate, sentinel, model_status: str, capabilities: dict):
         self.settings, self.gate, self.sentinel = settings, gate, sentinel
-        self.council_status = council_status
+        self.model_status = model_status
         self.capabilities = capabilities
         self.started = time.time()
         self.expected_token = settings.agent_token or settings.controller_token
@@ -51,8 +51,8 @@ class App:
             "uptime_s": int(time.time() - self.started),
             "controller_url": self.settings.controller_url,
             "controller_guardrails_enabled": self.capabilities.get("guardrails_enabled"),
-            "council": self.council_status,
-            "review_deadline_s": self.settings.review_deadline,
+            "model": self.model_status,
+            "model_threshold": getattr(self.gate.model, "threshold", None),
             "sentinel": None if s is None else {
                 "polls": s.polls,
                 "last_ok_s_ago": None if s.last_ok is None else round(time.time() - s.last_ok, 1),

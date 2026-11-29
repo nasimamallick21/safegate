@@ -1,3 +1,2 @@
-# SafeGate itself needs only the Python standard library (Python 3.10+).
-# Optional: the LLM review council. Without it SafeGate runs rules-only.
-anthropic>=2.14
+# SafeGate itself needs only the Python standard library (Python 3.10+): nothing to install on the VM.
+# Training the model (training/, on a laptop) needs training/requirements.txt.

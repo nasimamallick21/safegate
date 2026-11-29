@@ -8,9 +8,8 @@ called, so the same code runs on the Agent VM and in the tests.
 import os
 from dataclasses import dataclass
 
-# Three reviewers with different jobs. Format: role=model, comma separated.
-# Set SAFEGATE_COUNCIL=off for rules-only mode.
-DEFAULT_COUNCIL = "people=claude-opus-5-5,sequence=claude-haiku-5-5,sensors=claude-haiku-5-5"
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_MODEL = os.path.join(HERE, "models", "lr_new.json")
 
 
 def _float(name: str, default: float) -> float:
@@ -25,6 +24,13 @@ def _int(name: str, default: int) -> int:
         return int(os.getenv(name, default))
     except ValueError:
         return default
+
+
+def _model_path(value: str) -> str:
+    """Relative model paths are relative to the SafeGate folder, wherever it is started from."""
+    if value.strip().lower() == "off" or os.path.isabs(value):
+        return value
+    return os.path.join(HERE, value)
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -52,10 +58,9 @@ class Settings:
     status_host: str
     status_port: int
 
-    # LLM review council.
-    council: str
-    review_deadline: float      # seconds; must stay below the agent's AGENT_HTTP_TIMEOUT
-    review_effort: str          # low | medium | high
+    # Learned check (model.py). "off" = rules-only mode.
+    model_path: str
+    model_threshold: float | None   # None = use the threshold stored in the model file
 
     # Sentinel: SafeGate's own 1-second monitor.
     sentinel: bool
@@ -74,9 +79,8 @@ def load_settings() -> Settings:
         agent_token=os.getenv("SAFEGATE_AGENT_TOKEN", ""),
         status_host=os.getenv("SAFEGATE_STATUS_HOST", "127.0.0.1"),
         status_port=_int("SAFEGATE_STATUS_PORT", 8081),
-        council=os.getenv("SAFEGATE_COUNCIL", DEFAULT_COUNCIL),
-        review_deadline=_float("SAFEGATE_REVIEW_DEADLINE", 3.5),
-        review_effort=os.getenv("SAFEGATE_REVIEW_EFFORT", "low"),
+        model_path=_model_path(os.getenv("SAFEGATE_MODEL") or DEFAULT_MODEL),
+        model_threshold=_float("SAFEGATE_MODEL_THRESHOLD", -1.0) if os.getenv("SAFEGATE_MODEL_THRESHOLD") else None,
         sentinel=_bool("SAFEGATE_SENTINEL", True),
         sentinel_interval=_float("SAFEGATE_SENTINEL_INTERVAL", 1.0),
         log_file=os.getenv("SAFEGATE_LOG", "logs/safegate_decisions.jsonl"),

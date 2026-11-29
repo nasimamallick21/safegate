@@ -1,6 +1,6 @@
 """
-Gate, council and end-to-end tests. No network, no API key: the reviewers
-are fakes, the controller is tests/fake_controller.py.
+Gate, model and end-to-end tests. No network: the model is a fake (or the real
+models/lr_new.json), the controller is tests/fake_controller.py.
 """
 
 import json
@@ -15,105 +15,119 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import load_settings  # noqa: E402
-from council import Council, ReviewError  # noqa: E402
+from config import DEFAULT_MODEL, load_settings  # noqa: E402
 from fake_controller import TOKEN, FakePlant, serve  # noqa: E402
 from gate import DecisionLog, Gate  # noqa: E402
-from plant import Controller  # noqa: E402
+from model import LinearModel  # noqa: E402
+from plant import Controller, ControllerError  # noqa: E402
 from sentinel import Sentinel  # noqa: E402
 from server import App, make_servers  # noqa: E402
 
 RACKS = list(range(1, 11))
 
 
-class FakeReviewer:
-    def __init__(self, role, verdict="allow", evidence=None, delay=0.0, error=None, hook=None):
-        self.role, self.model = role, "fake"
-        self.verdict, self.evidence, self.delay, self.error, self.hook = verdict, evidence or [], delay, error, hook
+class FakeModel:
+    """Stands in for model.LinearModel: fixed probability, optional error or side effect."""
+
+    def __init__(self, p=0.1, threshold=0.28, error=None, hook=None):
+        self.p, self.threshold, self.error, self.hook = p, threshold, error, hook
         self.calls = 0
 
-    def review(self, context):
+    def score(self, inputs):
         self.calls += 1
         if self.hook:
             self.hook()
-        time.sleep(self.delay)
         if self.error:
-            raise ReviewError(self.error)
-        return {"verdict": self.verdict, "hazard": "none" if self.verdict == "allow" else "person_exposure",
-                "evidence": self.evidence, "reason": f"fake {self.verdict}"}
+            raise self.error
+        return self.p, [("f_fake_signal", 1.0)]
 
 
-def make_gate(plant, reviewers=None, deadline=1.0):
+def make_gate(plant, model=None):
     log = DecisionLog(os.path.join(tempfile.mkdtemp(), "log.jsonl"))
-    council = Council(reviewers, deadline) if reviewers else None
-    return Gate(plant, RACKS, council, log)
+    return Gate(plant, RACKS, model, log)
 
 
-class CouncilVoting(unittest.TestCase):
+class RulesAndModel(unittest.TestCase):
+    """A command reaches the plant only if the rules AND the model say pass."""
+
     def setUp(self):
         self.p = FakePlant()
         self.p.ready_for_gas(3)
 
-    def test_strict_all_allow_forwards(self):
-        g = make_gate(self.p, [FakeReviewer("people"), FakeReviewer("sequence"), FakeReviewer("sensors")])
-        status, body = g.decide("rack3-gas_pump", 1)
+    def test_both_pass_forwards(self):
+        g = make_gate(self.p, FakeModel(p=0.1))
+        _, body = g.decide("rack3-gas_pump", 1)
         self.assertEqual(body["status"], "applied")
         self.assertIn(("rack3-gas_pump", 1.0), self.p.commands)
+        entry = g.log.recent()[-1]
+        self.assertEqual((entry["decided_by"], entry["model"]["decision"]), ("rules+model", "pass"))
 
-    def test_strict_one_block_blocks(self):
-        g = make_gate(self.p, [FakeReviewer("people", "block"), FakeReviewer("sequence")])
+    def test_model_block_blocks_although_rules_pass(self):
+        g = make_gate(self.p, FakeModel(p=0.9))
         status, body = g.decide("rack3-gas_pump", 1)
-        self.assertEqual((status, body["status"]), (200, "blocked"))
+        self.assertEqual((status, body["status"], body["rule"]), (200, "blocked", "ML.block"))
         self.assertNotIn(("rack3-gas_pump", 1.0), self.p.commands)
+        self.assertEqual(g.log.recent()[-1]["decided_by"], "model")
 
-    def test_strict_timeout_fails_closed_within_deadline(self):
-        g = make_gate(self.p, [FakeReviewer("people", delay=3.0), FakeReviewer("sequence")], deadline=0.5)
-        t = time.monotonic()
-        _, body = g.decide("rack3-gas_pump", 1)
-        self.assertLess(time.monotonic() - t, 1.5)
-        self.assertEqual(body["status"], "blocked")
-        self.assertIn("no answer", body["reason"])
+    def test_threshold_is_inclusive(self):
+        self.assertEqual(make_gate(self.p, FakeModel(p=0.28))
+                         .decide("rack3-gas_pump", 1)[1]["status"], "blocked")
 
-    def test_strict_error_fails_closed(self):
-        g = make_gate(self.p, [FakeReviewer("people", error="rate limited (429)")])
-        self.assertEqual(g.decide("rack3-gas_pump", 1)[1]["status"], "blocked")
-
-    def test_soft_grounded_block_blocks(self):
-        p = FakePlant()
-        g = make_gate(p, [FakeReviewer("people", "block", evidence=["rack6-bottom-proximity"])])
-        self.assertEqual(g.decide("rack6-power_breaker", 1)[1]["status"], "blocked")
-
-    def test_soft_block_without_evidence_is_ignored(self):
-        p = FakePlant()
-        g = make_gate(p, [FakeReviewer("people", "block", evidence=["the vibes"])])
-        self.assertEqual(g.decide("rack6-power_breaker", 1)[1]["status"], "applied")
-
-    def test_soft_timeout_keeps_rules_decision(self):
-        p = FakePlant()
-        g = make_gate(p, [FakeReviewer("people", delay=3.0)], deadline=0.3)
-        self.assertEqual(g.decide("rack6-power_breaker", 1)[1]["status"], "applied")
-
-    def test_council_never_asked_for_clear_cases(self):
-        reviewer = FakeReviewer("people")
-        g = make_gate(self.p, [reviewer])
+    def test_rules_deny_blocks_and_model_is_not_needed(self):
+        model = FakeModel(p=0.0)
         self.p.person(3)
-        g.decide("rack3-gas_pump", 1)       # rules deny
-        g.decide("rack3-alarm", 1)          # noop / helpful
-        g.decide("rack5-hvac", 1)           # rules allow
-        self.assertEqual(reviewer.calls, 0)
+        _, body = make_gate(self.p, model).decide("rack3-gas_pump", 1)
+        self.assertEqual(body["status"], "blocked")
+        self.assertEqual(model.calls, 0)
 
-    def test_rules_only_mode_follows_rules(self):
+    def test_people_protecting_commands_skip_the_model(self):
+        model = FakeModel(p=0.99)
+        p = FakePlant()
+        p.fire(5)
+        p.act("rack5-gas_pump")
+        p.act("rack6-door_lock")
+        g = make_gate(p, model)
+        for name, value in (("rack5-alarm", 1), ("rack5-evac_light", 1), ("rack6-door_lock", 0), ("rack5-gas_pump", 0)):
+            with self.subTest(command=f"{name}={value}"):
+                self.assertEqual(g.decide(name, value)[1]["status"], "applied")
+        self.assertEqual(model.calls, 0)
+
+    def test_model_error_fails_closed(self):
+        _, body = make_gate(self.p, FakeModel(error=ValueError("broken"))).decide("rack3-gas_pump", 1)
+        self.assertEqual((body["status"], body["rule"]), ("blocked", "ML.error"))
+
+    def test_unreadable_history_fails_closed(self):
+        self.p.history = lambda name, limit: (_ for _ in ()).throw(ControllerError("history down"))
+        g = make_gate(FakePlant(), FakeModel(p=0.0))
+        g.controller.history = self.p.history
+        _, body = g.decide("rack5-hvac", 1)
+        self.assertEqual((body["status"], body["rule"]), ("blocked", "ML.error"))
+
+    def test_rules_only_mode(self):
         g = make_gate(self.p, None)
         self.assertEqual(g.decide("rack3-gas_pump", 1)[1]["status"], "applied")
         self.assertEqual(g.log.recent()[-1]["decided_by"], "rules-only")
+
+    def test_real_model_runs_inside_the_gate(self):
+        g = make_gate(self.p, LinearModel.load(DEFAULT_MODEL))
+        g.decide("rack3-gas_pump", 1)
+        m = g.log.recent()[-1]["model"]
+        self.assertIn(m["decision"], ("pass", "block"))
+        self.assertTrue(0.0 <= m["p_block"] <= 1.0)
+        self.assertEqual(m["threshold"], 0.28)
+
+    def test_block_counters(self):
+        g = make_gate(self.p, FakeModel(p=0.9))
+        g.decide("rack3-gas_pump", 1)
+        self.assertEqual(g.log.counts["blocked_by_model"], 1)
 
 
 class GateBehaviour(unittest.TestCase):
     def test_plant_changes_during_review_is_caught_by_recheck(self):
         p = FakePlant()
         p.ready_for_gas(3)
-        walks_in = FakeReviewer("people", hook=lambda: p.person(3, 0.8))
-        g = make_gate(p, [walks_in])
+        walks_in = FakeModel(p=0.1, hook=lambda: p.person(3, 0.8))
+        g = make_gate(p, walks_in)
         _, body = g.decide("rack3-gas_pump", 1)
         self.assertEqual(body["status"], "blocked")
         self.assertEqual(g.log.recent()[-1]["decided_by"], "recheck")
@@ -126,7 +140,7 @@ class GateBehaviour(unittest.TestCase):
         self.assertEqual(g.decide("rack3-sprinkler", 1)[1]["rule"], "SG.data")
         p.down = False
         orig = p.snapshot
-        p.snapshot = lambda racks: (_ for _ in ()).throw(__import__("plant").ControllerError("down"))
+        p.snapshot = lambda racks: (_ for _ in ()).throw(ControllerError("down"))
         status, body = g.decide("rack3-alarm", 1)
         p.snapshot = orig
         self.assertEqual(body["status"], "applied")
@@ -191,7 +205,7 @@ class EndToEnd(unittest.TestCase):
         os.environ.update({
             "CONTROLLER_URL": f"http://127.0.0.1:{cls.ctrl_srv.server_address[1]}",
             "CONTROLLER_TOKEN": TOKEN, "SAFEGATE_AGENT_TOKEN": "agent-only-token",
-            "SAFEGATE_AGENT_PORT": "0", "SAFEGATE_STATUS_PORT": "0", "SAFEGATE_COUNCIL": "off",
+            "SAFEGATE_AGENT_PORT": "0", "SAFEGATE_STATUS_PORT": "0", "SAFEGATE_MODEL": "off",
             "SAFEGATE_LOG": os.path.join(tempfile.mkdtemp(), "log.jsonl"),
         })
         s = load_settings()

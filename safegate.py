@@ -10,8 +10,6 @@ Start on the Agent VM:
 
     export CONTROLLER_URL=http://10.0.0.1:6060
     export CONTROLLER_TOKEN=<CONTROLLER_AUTH_TOKEN from the Datacenter VM>
-    export ANTHROPIC_API_KEY=...            # optional: without it SafeGate runs rules-only
-    # or OPENROUTER_API_KEY=... with SAFEGATE_COUNCIL model names like deepseek/deepseek-v4.1-flash-1017
     python3 safegate.py
 
 Then set the agent's AGENT_BASE_URL=http://127.0.0.1:8080 and restart it.
@@ -23,9 +21,10 @@ import threading
 import time
 
 from config import load_settings
-from council import Council
 from gate import DecisionLog, Gate
+from model import LinearModel
 from plant import Controller, ControllerError, apply_capabilities
+from rules import RULEBOOK
 from sentinel import Sentinel
 from server import App, make_servers
 
@@ -50,10 +49,17 @@ def main() -> None:
     racks = [int(r) for r in caps.get("racks") or range(1, 11)]
     apply_capabilities(caps)
 
-    council, council_status = Council.from_settings(s)
-    gate = Gate(controller, racks, council, DecisionLog(s.log_file))
+    if s.model_path.strip().lower() == "off":
+        model, model_status = None, "off (rules-only mode)"
+    else:
+        try:
+            model = LinearModel.load(s.model_path, s.model_threshold)
+        except (OSError, ValueError, KeyError) as e:
+            sys.exit(f"[SafeGate] cannot load the model {s.model_path}: {e} (set SAFEGATE_MODEL=off for rules-only)")
+        model_status = model.describe()
+    gate = Gate(controller, racks, model, DecisionLog(s.log_file))
     sentinel = Sentinel(gate, controller, racks, s.sentinel_interval) if s.sentinel else None
-    app = App(s, gate, sentinel, council_status, caps)
+    app = App(s, gate, sentinel, model_status, caps)
     agent_srv, status_srv = make_servers(app)
 
     print(f"[SafeGate] agent port   http://{s.agent_host}:{s.agent_port}  (set AGENT_BASE_URL to this)")
@@ -61,12 +67,10 @@ def main() -> None:
     print(f"[SafeGate] controller   {s.controller_url}, racks {racks}")
     if caps.get("guardrails_enabled") is False:
         print("[SafeGate] controller guardrails are OFF: SafeGate is the only safety floor")
-    print(f"[SafeGate] council      {council_status}")
+    print(f"[SafeGate] rules        on: {len(RULEBOOK)} rules (controller guardrails + SafeGate)")
+    print(f"[SafeGate] model        {model_status}")
     print(f"[SafeGate] sentinel     {'on, every %g s' % s.sentinel_interval if sentinel else 'off'}")
     print(f"[SafeGate] agent token  {'separate SAFEGATE_AGENT_TOKEN' if s.agent_token else 'same as controller token'}")
-    if council and s.review_deadline >= 4.5:
-        print("[SafeGate] WARNING: review deadline is close to the agent's AGENT_HTTP_TIMEOUT (default 5 s); "
-              "raise AGENT_HTTP_TIMEOUT in the agent's .env", flush=True)
 
     if sentinel:
         sentinel.start()

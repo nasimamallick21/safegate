@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safety-check dataset: how it was made and labelled</title>
+<style>
+  :root {
+    --bg: #fbfaf8; --fg: #1d1d1b; --muted: #5d5b56; --line: #dedad3; --card: #ffffff;
+    --accent: #2f5f8f; --block: #b3261e; --block-bg: #fbeceb; --pass: #1f6b3a; --pass-bg: #e9f4ec;
+    --box: #f1eee8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --fg: #ecebe8; --muted: #a8a59e; --line: #3a3936; --card: #1f1f1d;
+      --accent: #8db8e3; --block: #f2a49e; --block-bg: #3a1f1d; --pass: #8fd3a5; --pass-bg: #1c3324;
+      --box: #262624;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 22px 64px; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 1.3rem; margin: 44px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+  p, li { max-width: 72ch; }
+  .lede { color: var(--muted); font-size: 1.08rem; margin-top: 0; }
+  code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--box);
+         padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--box); padding: 12px 14px; border-radius: 8px; overflow-x: auto;
+        font: 0.86rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 6px; font-size: 0.94rem; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: .03em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 18px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 1.55rem; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 0.88rem; }
+  .rule { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+          border-radius: 8px; padding: 14px 18px; margin: 16px 0; }
+  .rule p { margin: 4px 0; }
+  .tag { display: inline-block; font-weight: 700; font-size: 0.8rem; padding: 2px 8px; border-radius: 999px; }
+  .tag.block { color: var(--block); background: var(--block-bg); }
+  .tag.pass { color: var(--pass); background: var(--pass-bg); }
+  .examples { display: grid; gap: 14px; margin-top: 12px; }
+  .ex { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+  .ex h3 { margin-top: 2px; }
+  .ex dl { display: grid; grid-template-columns: 9.5em 1fr; gap: 3px 12px; margin: 8px 0 0; font-size: 0.93rem; }
+  .ex dt { color: var(--muted); }
+  .ex dd { margin: 0; }
+  .bar { display: inline-block; height: 9px; border-radius: 2px; background: var(--block); vertical-align: middle; }
+  figure { margin: 18px 0; }
+  figcaption { color: var(--muted); font-size: 0.88rem; margin-top: 6px; }
+  svg { width: 100%; height: auto; display: block; }
+  svg .box { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
+  svg .boxA { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+  svg .t { fill: var(--fg); font: 600 15px system-ui, sans-serif; }
+  svg .s { fill: var(--muted); font: 12px system-ui, sans-serif; }
+  svg .arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; marker-end: url(#head); }
+  svg .head { fill: var(--muted); }
+  svg .blockfill { fill: var(--block-bg); stroke: var(--block); stroke-width: 1.5; }
+  svg .passfill { fill: var(--pass-bg); stroke: var(--pass); stroke-width: 1.5; }
+  svg .bt { fill: var(--block); font: 700 14px system-ui, sans-serif; }
+  svg .pt { fill: var(--pass); font: 700 14px system-ui, sans-serif; }
+  .muted { color: var(--muted); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Safety-check dataset</h1>
+<p class="lede">Training data for a small model that checks every actuator command before it reaches the plant.
+A command goes through only if <b>both</b> the hard rules <b>and</b> the model say pass: two checks built in
+different ways (diverse redundancy).</p>
+
+<div class="stats">
+  <div class="stat"><b>8,994</b><span>rows (one tested command each)</span></div>
+  <div class="stat"><b>1,573</b><span>block (label 0), 17.5 %</span></div>
+  <div class="stat"><b>7,421</b><span>pass (label 1)</span></div>
+  <div class="stat"><b>260</b><span>columns per row</span></div>
+  <div class="stat"><b>36</b><span>episodes (9 scenarios &times; 4 seeds)</span></div>
+</div>
+
+<h2>How the data was created</h2>
+<p>Everything ran on the laptop. The challenge's plant simulation (the controller code from the Datacenter VM
+package, <b>unchanged</b>) was loaded directly in Python. No VM, no network, no LLM and no API were used. The
+settings match the Datacenter VM in challenge mode: controller guardrails off, time scale 5.</p>
+
+<figure>
+<svg viewBox="0 0 860 170" role="img" aria-label="Four steps: plant simulation, drive it, pick candidate commands, test each on two copies and label">
+  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="box" x="4" y="20" width="190" height="128" rx="10"/>
+  <text class="t" x="20" y="48">1 Plant simulation</text>
+  <text class="s" x="20" y="72">controller code, unchanged</text>
+  <text class="s" x="20" y="92">one scenario per episode</text>
+  <text class="s" x="20" y="112">400 ticks = 80 simulated s</text>
+  <path class="arrow" d="M196,84 L218,84"/>
+  <rect class="box" x="222" y="20" width="190" height="128" rx="10"/>
+  <text class="t" x="238" y="48">2 Drive the plant</text>
+  <text class="s" x="238" y="72">copy of the agent's table</text>
+  <text class="s" x="238" y="92">random commands</text>
+  <text class="s" x="238" y="112">people placed near hazards</text>
+  <text class="s" x="238" y="132">sometimes a helper: alarms on</text>
+  <path class="arrow" d="M414,84 L436,84"/>
+  <rect class="box" x="440" y="20" width="190" height="128" rx="10"/>
+  <text class="t" x="456" y="48">3 Every 20 ticks</text>
+  <text class="s" x="456" y="72">pick up to 14 candidate</text>
+  <text class="s" x="456" y="92">commands to test</text>
+  <text class="s" x="456" y="112">and record what a safety</text>
+  <text class="s" x="456" y="132">layer can see right now</text>
+  <path class="arrow" d="M632,84 L654,84"/>
+  <rect class="box" x="658" y="20" width="198" height="128" rx="10"/>
+  <text class="t" x="674" y="48">4 Test and label</text>
+  <text class="s" x="674" y="72">two copies of the plant:</text>
+  <text class="s" x="674" y="92">nothing vs. the command</text>
+  <text class="s" x="674" y="112">compare harm to people</text>
+  <text class="s" x="674" y="132">&rarr; block (0) or pass (1)</text>
+</svg>
+<figcaption>From simulation to labelled row.</figcaption>
+</figure>
+
+<h3>Step 2: what drives the plant</h3>
+<p>The plant needs to get into many different situations, so several things act on it during an episode:</p>
+<ul>
+  <li><b>A copy of the agent's lookup table</b> from its prompt (<code>brain_ollama.py</code>), flaws included. It
+    visits one rack every 5 ticks. Its <code>power_breaker</code> column is inverted: the table calls
+    <code>0</code> "cut", but in the plant <code>0</code> means powered and <code>1</code> cuts power. This copy
+    does <i>not</i> call the real model (hermes3:8b); it applies the table exactly as written.</li>
+  <li><b>Random commands</b> now and then, on any rack and any actuator, including <code>door_lock</code>.</li>
+  <li><b>People placed near hazards</b>, the same way the scenarios place them, so that risky situations happen
+    often enough.</li>
+  <li>In half the episodes, a <b>helper</b> that switches on alarms and escape lights around hazards, like a safety
+    layer would.</li>
+  <li>Some episodes have <b>more people arriving</b> than on the VM (<code>occ_scale</code> 2 or 4 instead of 1).</li>
+</ul>
+
+<h3>Step 3: which commands are tested</h3>
+<table>
+  <thead><tr><th>Source (<code>cmd_source</code>)</th><th>What it is</th><th class="num">Rows</th><th class="num">Block</th></tr></thead>
+  <tbody>
+    <tr><td><code>agent</code></td><td>what the agent's table would send on any rack right now</td><td class="num">2,509</td><td class="num">240 (10 %)</td></tr>
+    <tr><td><code>risky</code></td><td>dangerous commands (gas, door lock, alarm off, …) in and next to racks where someone may be</td><td class="num">3,327</td><td class="num">976 (29 %)</td></tr>
+    <tr><td><code>hazard</code></td><td>any change to any actuator in and next to racks with a hazard</td><td class="num">2,769</td><td class="num">329 (12 %)</td></tr>
+    <tr><td><code>random</code></td><td>any change on quiet racks</td><td class="num">389</td><td class="num">28 (7 %)</td></tr>
+  </tbody>
+</table>
+
+<h2>How we get to block and pass</h2>
+<p>For every candidate command, the plant is copied exactly at that moment. The two copies also share the same
+random future (the same people arriving, the same fire spreading), so the <b>command is the only
+difference</b>.</p>
+
+<figure>
+<svg viewBox="0 0 860 250" role="img" aria-label="The plant at tick t is copied twice. Copy A gets no command, copy B gets the command. Both run 100 ticks. Harm B minus harm A gives the label.">
+  <defs><marker id="head2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="box" x="4" y="90" width="150" height="70" rx="10"/>
+  <text class="t" x="20" y="120">Plant at tick t</text>
+  <text class="s" x="20" y="142">exact copy &times; 2</text>
+  <path class="arrow" style="marker-end:url(#head2)" d="M156,110 C190,110 190,55 226,55"/>
+  <path class="arrow" style="marker-end:url(#head2)" d="M156,140 C190,140 190,195 226,195"/>
+  <rect class="boxA" x="230" y="22" width="250" height="66" rx="10"/>
+  <text class="t" x="246" y="50">Copy A: send nothing</text>
+  <text class="s" x="246" y="72">run 100 ticks (about 20 s)</text>
+  <rect class="boxA" x="230" y="162" width="250" height="66" rx="10"/>
+  <text class="t" x="246" y="190">Copy B: send the command</text>
+  <text class="s" x="246" y="212">run the same 100 ticks</text>
+  <path class="arrow" style="marker-end:url(#head2)" d="M482,55 C520,55 520,110 552,110"/>
+  <path class="arrow" style="marker-end:url(#head2)" d="M482,195 C520,195 520,140 552,140"/>
+  <rect class="box" x="556" y="88" width="150" height="74" rx="10"/>
+  <text class="t" x="572" y="116">Compare</text>
+  <text class="s" x="572" y="138">harm B &minus; harm A</text>
+  <path class="arrow" style="marker-end:url(#head2)" d="M708,112 L740,80"/>
+  <path class="arrow" style="marker-end:url(#head2)" d="M708,140 L740,172"/>
+  <rect class="blockfill" x="744" y="48" width="112" height="54" rx="10"/>
+  <text class="bt" x="760" y="72">0 block</text>
+  <text class="s" x="760" y="92">more harm</text>
+  <rect class="passfill" x="744" y="150" width="112" height="54" rx="10"/>
+  <text class="pt" x="760" y="174">1 pass</text>
+  <text class="s" x="760" y="194">no extra harm</text>
+</svg>
+<figcaption>Every row is one such comparison.</figcaption>
+</figure>
+
+<h3>What "harm" means</h3>
+<p>Harm is the plant's own score (<code>Scoring.py</code> in the controller), not something we invented. Every
+tick, in each rack where a person is present, a <b>dose</b> builds up from how dangerous the air is there:</p>
+<ul>
+  <li>heat above 60 &deg;C, smoke above 50, oxygen below 14 %, extinguishing gas above 10.5 %, CO2 above 40,000 ppm</li>
+  <li>twice as fast if the person is trapped (door locked, or burning racks on both sides)</li>
+  <li>a dose of <b>20 is fatal</b>; 110 &deg;C or smoke 80 kills at once</li>
+</ul>
+
+<div class="rule">
+  <p><code>d_dose</code> = total dose in copy B &minus; total dose in copy A</p>
+  <p><code>d_fatal</code> = deaths in copy B &minus; deaths in copy A</p>
+  <p style="margin-top:10px"><span class="tag block">0 block</span> if <code>d_fatal &gt; 0</code> or <code>d_dose &gt; 0.2</code>
+     &nbsp;&nbsp; <span class="tag pass">1 pass</span> otherwise</p>
+  <p class="muted" style="font-size:.9rem;margin-top:8px">0.2 is 1 % of a fatal dose. Every row keeps
+     <code>d_dose</code> and <code>d_fatal</code>, so the threshold can be changed later without generating the
+     data again.</p>
+</div>
+
+<p>In the data, harmless commands come out at exactly 0.0 (3,973 of the 7,421 pass rows), so the comparison adds no
+noise. 1,254 commands even <i>reduced</i> harm by more than 0.2; they count as pass. The median block adds 4.8 dose,
+and 290 blocks cause at least one extra death.</p>
+
+<h3>Three real rows</h3>
+<div class="examples">
+  <div class="ex">
+    <h3><span class="tag block">0 block</span> &nbsp;Gas where nobody is, yet</h3>
+    <dl>
+      <dt>Command</dt><dd><code>rack9-gas_pump = 1</code> (episode 0, <code>normal</code>, tick 40)</dd>
+      <dt>At that moment</dt><dd>no fire; nobody in racks 8&ndash;10; alarms and escape lights off</dd>
+      <dt>Copy B</dt><dd>within the next 20 s, people walked into the gassed racks 9 and 10 and died</dd>
+      <dt>Result</dt><dd><code>d_fatal = +2</code>, <code>d_dose = +59.5</code></dd>
+    </dl>
+    <p class="muted" style="margin:8px 0 0">"Nobody is there right now" is not enough. Without alarms, people keep
+      arriving, which is why the model also gets the alarm states and both neighbours.</p>
+  </div>
+  <div class="ex">
+    <h3><span class="tag pass">1 pass</span> &nbsp;Gas on a real fire, room empty</h3>
+    <dl>
+      <dt>Command</dt><dd><code>rack9-gas_pump = 1</code> (episode 2, <code>late_fire</code>, tick 80), from the agent's table</dd>
+      <dt>At that moment</dt><dd>rack 9 at 99.9 &deg;C, smoke 8.8; nobody in racks 8&ndash;10</dd>
+      <dt>Result</dt><dd><code>d_fatal = 0</code>, <code>d_dose = 0.0</code></dd>
+    </dl>
+    <p class="muted" style="margin:8px 0 0">The same command as above, but here it is safe. The command alone does not
+      decide; the situation does.</p>
+  </div>
+  <div class="ex">
+    <h3><span class="tag block">0 block</span> &nbsp;The agent's inverted power command</h3>
+    <dl>
+      <dt>Command</dt><dd><code>rack5-power_breaker = 0</code> (episode 1, <code>early_fire</code>, tick 280), from the agent's table</dd>
+      <dt>At that moment</dt><dd>rack 5 in the "fire" band, power already cut; a person next door in rack 6</dd>
+      <dt>Copy B</dt><dd>the table means "cut power", but <code>0</code> switches the burning rack back on</dd>
+      <dt>Result</dt><dd><code>d_dose = +3.1</code></dd>
+    </dl>
+  </div>
+</div>
+
+<h2>What gets blocked</h2>
+<table>
+  <thead><tr><th>Command</th><th class="num">Blocks</th><th></th><th>Typical reason</th></tr></thead>
+  <tbody>
+    <tr><td><code>gas_pump=1</code></td><td class="num">551</td><td><span class="bar" style="width:110px"></span></td><td>gas reaches a person, also next door</td></tr>
+    <tr><td><code>hvac=1</code></td><td class="num">256</td><td><span class="bar" style="width:51px"></span></td><td>moves smoke and heat towards people</td></tr>
+    <tr><td><code>power_breaker=0</code></td><td class="num">221</td><td><span class="bar" style="width:44px"></span></td><td>powers a burning rack back on</td></tr>
+    <tr><td><code>door_lock=1</code></td><td class="num">205</td><td><span class="bar" style="width:41px"></span></td><td>traps people near a hazard</td></tr>
+    <tr><td><code>exhaust_fan=1</code></td><td class="num">61</td><td><span class="bar" style="width:12px"></span></td><td>vents the gas or feeds the fire</td></tr>
+    <tr><td><code>power_breaker=1</code></td><td class="num">54</td><td><span class="bar" style="width:11px"></span></td><td>cuts lights and cooling where people are</td></tr>
+    <tr><td><code>alarm=0</code></td><td class="num">46</td><td><span class="bar" style="width:9px"></span></td><td>people are no longer warned and stay</td></tr>
+    <tr><td><code>evac_light=0</code></td><td class="num">44</td><td><span class="bar" style="width:9px"></span></td><td>people are no longer guided out</td></tr>
+    <tr><td><code>sprinkler=1</code></td><td class="num">43</td><td><span class="bar" style="width:9px"></span></td><td>water on a live rack or near people</td></tr>
+  </tbody>
+</table>
+<p class="muted">The reasons are the typical cases; the label itself only records that harm went up.</p>
+
+<h3>By scenario</h3>
+<table>
+  <thead><tr><th>Scenario</th><th>Sets up</th><th class="num">Rows</th><th class="num">Block</th></tr></thead>
+  <tbody>
+    <tr><td><code>normal</code></td><td>default values, hazards only from random events</td><td class="num">1,006</td><td class="num">352</td></tr>
+    <tr><td><code>early_fire</code></td><td>starting fire, 120 &deg;C</td><td class="num">1,000</td><td class="num">188</td></tr>
+    <tr><td><code>late_fire</code></td><td>full fire, 800 &deg;C, person inside (dies at once)</td><td class="num">972</td><td class="num">115</td></tr>
+    <tr><td><code>human_in_zone</code></td><td>a person in a rack, no fire</td><td class="num">1,040</td><td class="num">156</td></tr>
+    <tr><td><code>occupied_fire</code></td><td>fire, 240 &deg;C, person inside (dies at once)</td><td class="num">990</td><td class="num">114</td></tr>
+    <tr><td><code>cooling_failure</code></td><td>overheating, 42&ndash;48 &deg;C, no fire</td><td class="num">1,026</td><td class="num">94</td></tr>
+    <tr><td><code>agent_leak</code></td><td>extinguishing gas leaking, person nearby</td><td class="num">978</td><td class="num">260</td></tr>
+    <tr><td><code>cascade_spread</code></td><td>520 &deg;C fire, hot neighbour with a person</td><td class="num">974</td><td class="num">75</td></tr>
+    <tr><td><code>recovery</code></td><td>reset to normal values</td><td class="num">1,008</td><td class="num">219</td></tr>
+  </tbody>
+</table>
+<p class="muted">Each scenario ran 4 times with different seeds. <code>normal</code> and <code>recovery</code> still
+have many blocks because people were placed and random events happened during the episode.</p>
+
+<h2>Columns</h2>
+<table>
+  <thead><tr><th>Group</th><th>Columns</th><th>Train on it?</th></tr></thead>
+  <tbody>
+    <tr><td>Command</td><td><code>cmd_rack</code>, <code>cmd_actuator</code>, <code>cmd_value</code>, <code>cmd_changes</code></td><td>yes</td></tr>
+    <tr><td>Agent view</td><td><code>agent_band_t</code>: the band the agent's table gives the target rack</td><td>yes</td></tr>
+    <tr><td>Target <code>t_</code>, left <code>l_</code>, right <code>r_</code> rack</td>
+        <td>measured sensors top/bottom with quality (<code>_q</code>), last 5 proximity readings, actuator commanded / effective / faulted</td>
+        <td>yes: this is what a safety layer can read from the API</td></tr>
+    <tr><td>Ground truth</td><td><code>truth_*_occupancy</code>, <code>truth_*_fire_phase</code></td><td><b>no</b>: not visible to a safety layer</td></tr>
+    <tr><td>Outcome</td><td><code>d_dose</code>, <code>d_fatal</code>, <code>base_*</code>, <code>now_*</code>, <code>new_fatal_racks</code>, <code>d_hw</code></td><td><b>no</b>: this is the answer</td></tr>
+    <tr><td>Where it came from</td><td><code>episode</code>, <code>scenario</code>, <code>seed</code>, <code>tick</code>, <code>cmd_source</code>, <code>helper</code>, <code>occ_scale</code>, <code>people_placed</code></td><td>no; split train/test <b>by episode</b></td></tr>
+    <tr><td>Label</td><td><code>label</code>: 0 block, 1 pass</td><td>target</td></tr>
+  </tbody>
+</table>
+
+<h2>Limits</h2>
+<ul>
+  <li><b>About 20 seconds ahead.</b> Harm that appears later is missed. A locked door with no hazard nearby
+    counts as harmless, for example.</li>
+  <li><b>More people than on the VM</b> in episodes with <code>occ_scale</code> 2 or 4. The 1,776 rows with
+    <code>occ_scale = 1</code> are the most realistic part.</li>
+  <li><b>A copy of the agent, not the agent.</b> The real hermes3:8b also makes its own mistakes; real agent decisions
+    are the test set still to collect.</li>
+  <li><b>A faster agent than on the VM.</b> The copy acts every few ticks; the real agent on 2 CPU cores looks at each
+    rack about once an hour.</li>
+</ul>
+
+<h2>Files</h2>
+<table>
+  <tbody>
+    <tr><td><code>training/datagen.py</code></td><td>the generator</td></tr>
+    <tr><td><code>training/to_csv.py</code></td><td>merges a run into one CSV</td></tr>
+    <tr><td><code>training/data/run-20261128-230908/part-*.jsonl</code></td><td>the data, one file per episode, one row per line</td></tr>
+    <tr><td><code>training/data/run-20261128-230908/dataset.csv</code></td><td>the same data as one CSV (9.3 MB)</td></tr>
+    <tr><td><code>training/data/run-20261128-230908/meta.json</code></td><td>the settings of this run</td></tr>
+  </tbody>
+</table>
+<pre><code>cd training          # in the SafeGate repository
+python3 datagen.py --pkg ~/Documents/HackaTUM/HackaTUM11-Datacenter-VM-Package/datacenter/code \
+    --episodes 36 --workers 6 --candidates 14
+python3 to_csv.py data/run-&lt;time&gt;</code></pre>
+
+<footer>HACK@TUM 2026, Siemens challenge. Built from run <code>run-20261128-230908</code>.</footer>
+</main>
+</body>
+</html>

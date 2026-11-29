@@ -57,11 +57,11 @@ async function refresh(){
     const s=h.sentinel; const fresh=s && s.last_ok_s_ago!==null && s.last_ok_s_ago<5;
     hb.append(chip("Controller", s ? (fresh ? "ok" : "no data") : "sentinel off", s ? (fresh?"ok":"bad") : "warn"));
     hb.append(chip("Controller guardrails", h.controller_guardrails_enabled ? "on" : "OFF", h.controller_guardrails_enabled ? "ok":"warn"));
-    const cs=h.council||""; hb.append(chip("Council", cs.split(";")[0], cs.startsWith("on")?"ok":"warn"));
+    const ms=h.model||""; hb.append(chip("Model", ms.startsWith("on") ? "on, block if p ≥ "+h.model_threshold : "off", ms.startsWith("on")?"ok":"warn"));
     hb.append(chip("Uptime", Math.round(h.uptime_s/60)+" min"));
     const c=h.counts||{}; const cb=document.getElementById("counts"); cb.replaceChildren();
-    [["Agent commands allowed",c.agent_allowed],["Agent commands blocked",c.agent_blocked],["Blocked by rules",c.by_rules],
-     ["Blocked or approved by council",c.by_council],["Stopped at re-check",c.by_recheck],["Sentinel actions",c.sentinel_allowed]]
+    [["Agent commands allowed",c.agent_allowed],["Agent commands blocked",c.agent_blocked],["Blocked by rules",c.blocked_by_rules],
+     ["Blocked by model",c.blocked_by_model],["Stopped at re-check",c.blocked_by_recheck],["Sentinel actions",c.sentinel_allowed]]
       .forEach(([l,n])=>{const d=el("div","count"); d.append(el("div","n",String(n||0))); d.append(el("div","l",l)); cb.append(d);});
     const rb=document.getElementById("racks"); rb.replaceChildren();
     Object.values(st.racks||{}).sort((a,b)=>a.rack-b.rack).forEach(r=>{
@@ -80,7 +80,7 @@ async function refresh(){
       tb.append(tr);
       if(open.has(e.id)){
         const more=el("tr","more"); const td=el("td"); td.colSpan=9;
-        const info={trigger:e.trigger, checks_passed:e.checks, council:e.council, rack_state:e.rack_state, controller:e.controller_result};
+        const info={trigger:e.trigger, checks_passed:e.checks, rules:e.rules, model:e.model, rack_state:e.rack_state, controller:e.controller_result};
         td.textContent=JSON.stringify(info,null,2); more.append(td); tb.append(more);}
     });
   }catch(err){document.getElementById("health").replaceChildren(chip("SafeGate","unreachable","bad"));}

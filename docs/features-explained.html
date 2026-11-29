@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why the linear model gets combination features</title>
+<style>
+  :root { --bg:#fbfaf8; --fg:#1d1d1b; --muted:#5d5b56; --line:#dedad3; --card:#fff; --box:#f1eee8;
+          --block:#b3261e; --block-bg:#fbeceb; --pass:#1f6b3a; --pass-bg:#e9f4ec; --accent:#2f5f8f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --fg:#ecebe8; --muted:#a8a59e; --line:#3a3936; --card:#1f1f1d; --box:#262624;
+            --block:#f2a49e; --block-bg:#3a1f1d; --pass:#8fd3a5; --pass-bg:#1c3324; --accent:#8db8e3; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:780px; margin:0 auto; padding:40px 22px 56px; }
+  h1 { font-size:1.7rem; line-height:1.25; margin:0 0 6px; }
+  h2 { font-size:1.2rem; margin:34px 0 8px; }
+  p { max-width:70ch; }
+  .lede { color:var(--muted); margin-top:0; }
+  code { font:.9em ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--box); padding:1px 5px; border-radius:4px; }
+  pre { background:var(--box); padding:12px 14px; border-radius:8px; overflow-x:auto; font:.9rem/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  table { border-collapse:collapse; width:100%; margin:10px 0; font-size:.94rem; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-size:.82rem; text-transform:uppercase; letter-spacing:.03em; }
+  td.num { text-align:center; font-variant-numeric:tabular-nums; }
+  .hl { font-weight:700; color:var(--accent); }
+  .tag { display:inline-block; font-weight:700; font-size:.8rem; padding:2px 8px; border-radius:999px; white-space:nowrap; }
+  .block { color:var(--block); background:var(--block-bg); } .pass { color:var(--pass); background:var(--pass-bg); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:14px 0; }
+  .card.bad { border-left:4px solid var(--block); } .card.good { border-left:4px solid var(--pass); }
+  .muted { color:var(--muted); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Why the linear model gets combination features</h1>
+<p class="lede">A linear model adds up one weight per feature. That is too simple when the danger of a command depends on
+the situation. Combination features fix that, and the model stays linear.</p>
+
+<h2>The problem</h2>
+<p>A linear model scores every command like this and blocks above a threshold:</p>
+<pre>score = w₁ · (command is gas) + w₂ · (person nearby) + …        block if score &gt; threshold</pre>
+<div class="card bad">
+  <p style="margin:0"><b>"Person nearby" gets one weight, w₂, for every command.</b> For <code>gas_pump=1</code> a person
+  nearby is deadly, so w₂ should be big. For <code>alarm=1</code> it does not matter, so w₂ should be zero. The model
+  can only pick one value, so it gets one of the two wrong.</p>
+</div>
+
+<h2>The fix: one extra column per command and situation</h2>
+<p>Multiply the command by the situation. Each command then has its <b>own</b> "person nearby" column:</p>
+<table>
+  <thead><tr><th>Situation</th><th>Correct</th><th class="num">command is gas</th><th class="num">person nearby</th>
+    <th class="num">gas &times; person</th><th class="num">alarm on &times; person</th></tr></thead>
+  <tbody>
+    <tr><td>Gas, person in the rack</td><td><span class="tag block">0 block</span></td><td class="num">1</td><td class="num">0.8</td><td class="num hl">0.8</td><td class="num">0</td></tr>
+    <tr><td>Alarm on, person in the rack</td><td><span class="tag pass">1 pass</span></td><td class="num">0</td><td class="num">0.8</td><td class="num">0</td><td class="num hl">0.8</td></tr>
+    <tr><td>Gas, nobody around</td><td><span class="tag pass">1 pass</span></td><td class="num">1</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+  </tbody>
+</table>
+<p>Now the model can learn a big weight for <code>gas &times; person</code> and about zero for
+<code>alarm on &times; person</code>:</p>
+<pre>score = 3.0 · (gas × person) + 0.0 · (alarm on × person) + …</pre>
+<p class="muted">Weights here are made up to show the idea; training finds the real ones. Rows 1 and 3 are the same command
+with different outcomes, which the old columns could not separate.</p>
+
+<h2>A real row from the dataset</h2>
+<div class="card">
+  <p style="margin:0 0 6px"><code>rack9-gas_pump = 1</code> in episode 0: no fire, alarm off, nobody in the rack yet.
+  In the simulation, people walked in and two died. <span class="tag block">0 block</span></p>
+  <table>
+    <tbody>
+      <tr><td><code>f_cmd_gas_pump_1</code></td><td class="num">1.0</td><td class="muted">the command is gas on</td></tr>
+      <tr><td><code>f_gas_pump_1_x_alarm_off_t</code></td><td class="num hl">1.0</td><td class="muted">gas <b>and</b> alarm off</td></tr>
+      <tr><td><code>f_gas_pump_1_x_person_any</code></td><td class="num hl">0.06</td><td class="muted">gas <b>and</b> a faint proximity reading next door</td></tr>
+      <tr><td><code>f_alarm_1_x_person_any</code></td><td class="num">0.0</td><td class="muted">not an alarm command, so empty</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>What is in dataset_new.csv</h2>
+<table>
+  <tbody>
+    <tr><td><code>f_sit_*</code></td><td class="num">25</td><td>the situation: person in the rack / next door, hazard, band, smoke, alarm off, power on, door locked, …</td></tr>
+    <tr><td><code>f_cmd_*</code></td><td class="num">16</td><td>which command: 8 actuators &times; on/off</td></tr>
+    <tr><td><code>f_&lt;command&gt;_x_&lt;situation&gt;</code></td><td class="num">224</td><td>16 commands &times; 14 key situation features</td></tr>
+    <tr><td><code>f_cmd_changes</code></td><td class="num">1</td><td>whether the command changes anything</td></tr>
+    <tr><td><b>Model inputs</b></td><td class="num"><b>266</b></td><td>everything starting with <code>f_</code>; the other columns (episode, label, d_dose, …) are never inputs</td></tr>
+  </tbody>
+</table>
+<p class="muted">8,994 rows. Built with <code>python3 training/build_features.py training/data/run-20261128-230908</code>.</p>
+</main>
+</body>
+</html>

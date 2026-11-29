@@ -2,3 +2,7 @@
 logs/
 __pycache__/
 *.pyc
+.venv/
+training/data/
+training/datagen-run.log
+models/oof_new.csv

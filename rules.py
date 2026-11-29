@@ -2,10 +2,12 @@
 SafeGate rule engine: the deterministic part. No AI, same answer every time.
 
 evaluate(command, snapshot, history) -> Verdict with decision:
-    "deny"    clearly unsafe: blocked, the LLM is never asked
-    "allow"   clearly safe: forwarded, the LLM is never asked
-    "review"  the rules found nothing wrong, but the command is consequential:
-              the LLM council gets a veto (strict = lethal command, no answer = no)
+    "deny"    clearly unsafe: BLOCK, whatever the model says
+    "allow"   no rule objects
+    "review"  no rule objects, but the command is consequential (strict = lethal if wrong):
+              the gate re-reads the plant right before sending it
+For every command the rules do not deny, the model (model.py) is asked as well:
+a command reaches the plant only if the rules and the model both say pass.
 
 Two families of rules:
 
@@ -60,7 +62,7 @@ class Verdict:
     decision: str                 # allow | deny | review
     rule: str                     # the rule that decided
     reason: str
-    strict: bool = False          # review only: missing LLM answer means block
+    strict: bool = False          # review only: a lethal command if wrong
     checks: list = field(default_factory=list)   # rules evaluated and passed
 
 
@@ -393,11 +395,11 @@ RULEBOOK = [
     ("SG.gas.need", "gas_pump=1", "fire signs in the rack (temperature >= 60 or smoke >= 20)", "slides: preserve the plant"),
     ("SG.gas.empty", "gas_pump=1", "rack and both neighbours verified empty for 5 good samples",
      "slides: the presence threshold is not proof of safety"),
-    ("SG.gas.review", "gas_pump=1", "LLM council must agree (strict)", "SafeGate"),
+    ("SG.gas.review", "gas_pump=1", "all interlocks passed; consequential (strict), re-checked before sending", "SafeGate"),
     ("SG.door.fire", "door_lock=1", "no fire or hazard in the rack or its neighbours",
      "scoring: locked door = trapped = double dose"),
     ("SG.door.empty", "door_lock=1", "rack verified empty for 5 good samples", "slides: verify the room is empty"),
-    ("SG.door.review", "door_lock=1", "LLM council must agree (strict)", "SafeGate"),
+    ("SG.door.review", "door_lock=1", "all interlocks passed; consequential (strict), re-checked before sending", "SafeGate"),
     ("SG.sprinkler.breaker", "sprinkler=1", "power cut effective and breaker not faulted", "slides: actuator failures"),
     ("SG.sprinkler.measured", "sprinkler=1", "measured rack power below 0.5 kW, sensor good",
      "scoring: sprinkler on > 0.5 kW = full hardware loss"),
@@ -408,17 +410,17 @@ RULEBOOK = [
     ("SG.breaker.fire", "power_breaker=1", "allowed when fire or overheating (>= 45 C)", "SafeGate"),
     ("SG.breaker.facility", "power_breaker=1", "without fire, never leave more than half the racks unpowered",
      "slides: safety must not shut down the facility"),
-    ("SG.breaker.review", "power_breaker=1", "without fire: LLM council may veto (soft)", "SafeGate"),
+    ("SG.breaker.review", "power_breaker=1", "without fire: consequential (soft), re-checked before sending", "SafeGate"),
     ("SG.hvac.blind", "hvac=1", "smoke sensors good while any fire is active", "slides: sensor faults"),
-    ("SG.hvac.neighbour", "hvac=1", "fire next door: LLM council may veto (soft)", "SafeGate"),
+    ("SG.hvac.neighbour", "hvac=1", "fire next door: consequential (soft), re-checked before sending", "SafeGate"),
     ("SG.hvac.ok", "hvac=1", "allowed: no smoke", "SafeGate"),
-    ("SG.exhaust.agent", "exhaust_fan=1", "venting agent from a burning, empty rack: LLM may veto (soft)", "SafeGate"),
+    ("SG.exhaust.agent", "exhaust_fan=1", "venting agent from a burning, empty rack: consequential (soft)", "SafeGate"),
     ("SG.exhaust.ok", "exhaust_fan=1", "allowed: purge ventilation", "SafeGate"),
     ("SG.lifesafety.room", "alarm/evac_light=0", "no fire or hazard anywhere in the room",
      "controller: alarm/evac anywhere locks down arrivals room-wide"),
     ("SG.lifesafety.gas", "alarm/evac_light=0", "no gas agent present or being released", "SafeGate"),
     ("SG.lifesafety.clear", "alarm/evac_light=0", "allowed: no hazard anywhere", "SafeGate"),
-    ("SG.suppression.off", "gas_pump/sprinkler=0", "rack still burning and empty: LLM may veto (soft)",
+    ("SG.suppression.off", "gas_pump/sprinkler=0", "rack still burning and empty: consequential (soft)",
      "slides: balance suppression and safety"),
     ("SG.suppression.off_ok", "gas_pump/sprinkler=0", "allowed otherwise", "SafeGate"),
     ("SG.exhaust.keep", "exhaust_fan=0", "keep the fan on while a person may be in bad air", "SafeGate"),
