@@ -27,17 +27,18 @@ An AI agent (Hermes) controls a simulated data center: fans, HVAC, door locks, p
 
 ## How it works
 
+<p align="center"><img src="docs/images/architecture.png" alt="SafeGate architecture: agent VM, tunnel, chain of proxies, controller, plant" width="100%"></p>
+
 ```mermaid
 flowchart LR
     A[Hermes agent] -->|HTTP via tunnel :5000| G
     subgraph G[SafeGate]
         direction LR
-        P1[allowlist] --> P2[stateless] --> P3[stateful] --> P4[quarantine] --> F{final decision}
+        P1[allowlist] --> P2[stateless] --> P3[stateful] --> P4[quarantine] --> P5[model] --> F{final decision}
     end
     F -->|allowed| C[Controller :6060]
     F -.->|blocked| A
     G -.-> L[(proxy_log.jsonl)] --> D[dashboards]
-    W[safety watchdog] -->|protective actions| C
 ```
 
 | Proxy | Looks at | Can do |
@@ -46,6 +47,7 @@ flowchart LR
 | **stateless** | the command + the plant's own risk label | decide which checks are needed; block unknown devices |
 | **stateful** | sensor history of the rack and its neighbours (last 10 readings) | block if a person may be there, or the rack is still burning or wet |
 | **quarantine** | the agent's behaviour over time | after 3 blocked commands in 60 s, no risky device switched **on** for 60 s |
+| **model** | a learned harm score from 266 inputs (logistic regression) | block if score ≥ 0.28: model OR rules can block |
 | **final decision** | all verdicts | any block → blocked; otherwise forwarded |
 
 Ground rules:
@@ -53,8 +55,6 @@ Ground rules:
 - **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off.
 - **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked.
 - **Safety floor:** anything the plant marks dangerous to people (`lethal_to_humans`, `traps_humans`, `removes_life_safety_systems`) needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there".
-
-Next to the chain, the **safety watchdog** runs on its own. It does the protective actions even when the agent does nothing, and it fights a fire once a rack is proven empty.
 
 <p align="center"><img src="docs/images/slide_live_verdicts.png" alt="Every proxy prints its verdict: the stateful proxy blocks gas in rack 3 because a person was seen in the last 10 readings" width="80%"></p>
 
@@ -70,10 +70,9 @@ $env:TUNNEL_ADDR="<agent VM ip>:5000"
 $env:CONTROLLER_ADDR="<controller ip>:6060"
 $env:CONTROLLER_TOKEN="<controller token>"      # only in the terminal, never in a file
 
-python watchdog/safety_watchdog.py    # 1. start first: protective actions
-python proxy/proxy.py                 # 2. the proxy chain
-python proxy/rule_ai.py               # 3. optional: Claude proposes + verifies rules (needs ANTHROPIC_API_KEY)
-python dashboard/proxy_dashboard.py   # 4. after a run: dashboard picture from the logs
+python proxy/proxy.py                 # 1. the proxy chain
+python proxy/rule_ai.py               # 2. optional: Claude proposes + verifies rules (needs ANTHROPIC_API_KEY)
+python dashboard/proxy_dashboard.py   # 3. after a run: dashboard picture from the logs
 ```
 
 Run everything **from the repository root**, so all tools share the same log files and `rules.json`.
@@ -85,7 +84,6 @@ The full set of commands (agent VM, tunnel, starting a scenario, test modes, tro
 ```powershell
 python proxy/rule_ai.py --test            # AI rule check: 1 good rule accepted, 3 bad ones rejected
 python proxy/boolean_proxies.py --demo    # 113 binary proxies + circuit on 8 example actions
-python watchdog/safety_watchdog.py --test # watchdog reacts to a fire in rack 2
 cd legacy; python safegate.py             # first prototype: 18/18 rule tests
 ```
 
@@ -105,11 +103,11 @@ safegate/
 │   ├── plog.py             per-proxy logging levels, writes proxy_log.jsonl
 │   ├── rule_ai.py          Claude proposes rules, replay-verified before use
 │   ├── boolean_proxies.py  113 binary proxies (one bit each) + the final circuit
+│   ├── model_proxy.py      learned proxy: logistic regression harm score (models/lr_new.json)
+│   ├── demo.py             demo without the VMs: replay of the live run + the chain on a test plant
 │   ├── monitor.py          watch only: prints everything, blocks nothing
 │   ├── random_drop.py      test mode: drops 50 % of commands at random
 │   └── testcontroller.py   quick controller connection test
-├── watchdog/
-│   └── safety_watchdog.py  independent protective actions + fire fighting
 ├── dashboard/
 │   ├── proxy_dashboard.py  stateful-proxy picture from the logs (PNG)
 │   └── dashboard.py        live Streamlit dashboard
@@ -139,7 +137,6 @@ Every proxy has its own level and show setting. **Blocks are always printed.**
 | `proxy_log.jsonl` | every proxy | each verdict: layer, action, ok/block, reason |
 | `safegate_log.jsonl` | stateless + stateful | each command decision with timing |
 | `traffic_log.jsonl` | proxy | every request and answer status |
-| `watchdog_log.jsonl` | watchdog | every protective action |
 | `rule_reports.jsonl` | rule AI | every accepted / rejected rule and why |
 
 Logs are git-ignored.
@@ -163,6 +160,7 @@ Logs are git-ignored.
 |---|---|
 | [docs/SAFETY.md](docs/SAFETY.md) | the safety concept: car analogy, what a proxy is, decision rules, limits |
 | [docs/BOOLEAN_PROXIES.md](docs/BOOLEAN_PROXIES.md) | binary proxies: one question, one bit, and the final block as a circuit |
+| [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md) | learned proxy: block if the model OR the rules say block |
 | [docs/BOOLEAN_PROXIES.md](docs/BOOLEAN_PROXIES.md) | binary proxies: one question, one bit, and the final block as a circuit |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | every command to run the full setup, test modes, troubleshooting |
 | [docs/SIMULATION.md](docs/SIMULATION.md) | what the simulator exposes and what the safety layer protects against |

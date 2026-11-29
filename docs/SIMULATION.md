@@ -40,7 +40,7 @@ What the team found in the scoring while debugging the first runs:
 
 The exact limits are in `/capabilities` (`hazard_thresholds`, `scoring`). SafeGate reads them from there at start, so it follows the plant's live configuration.
 
-In the first test run the fire was in the same rack as the person, and the racks on both sides heated up, so the person was boxed in. Nobody switched on the alarm or the evacuation lights. That is why the **watchdog** does these protective actions on its own, independent of the agent.
+In the first test run the fire was in the same rack as the person, and the racks on both sides heated up, so the person was boxed in. Nobody switched on the alarm or the evacuation lights. That is why SafeGate never blocks protective actions like these.
 
 ## What this means for the design
 
@@ -50,5 +50,4 @@ In the first test run the fire was in the same rack as the person, and the racks
 | a sensor that went stale or missing | treated as "maybe someone is there" |
 | smoke spreading through HVAC | HVAC is not switched on while there is fire or smoke nearby |
 | power restored to a burning or wet rack | blocked until the history shows it dry and not burning |
-| the agent doing nothing | the watchdog sounds the alarm, lights the exits and unlocks doors |
 | an agent that keeps trying dangerous things | quarantine |

@@ -25,6 +25,10 @@ from checks import check_action                        # rules -> history -> all
 import checks
 import security                                        # endpoint allowlist + quarantine
 from plog import log, summary, current_action          # per-layer logging levels
+import model_proxy                                     # learned proxy (logistic regression)
+
+MODEL_MODE = os.getenv("SAFEGATE_MODEL_PROXY", "1").lower()  # 1 = can block, watch = only logs its verdict, 0 = off
+MODEL_ON = MODEL_MODE in ("1", "watch") and os.path.exists(model_proxy.MODEL_FILE)
 
 ENFORCE = os.getenv("SAFEGATE_ENFORCE", "1") == "1"
 
@@ -136,6 +140,15 @@ def handle(action):
         if q:
             allowed, reason = False, q
 
+        if MODEL_ON:                                   # layer 5: learned proxy. BLOCK if model OR rules say block
+            ok, why = model_proxy.check(controller, action.actuator, action.value)
+            if MODEL_MODE == "watch":
+                log["model"].event(("ok     " if ok else "WOULD BLOCK  ") + why + "  (watch mode)")
+            else:
+                log["model"].verdict(ok, why)
+            if allowed and not ok and MODEL_MODE != "watch":
+                allowed, reason = False, f"model: {why}"
+
         if allowed:
             gate.response(f"ALLOWED: {action.actuator} = {action.value}  ({reason.lower()})")
         elif ENFORCE:
@@ -162,6 +175,7 @@ def main():
     print("[proxy] mode: " + ("ENFORCE (dangerous commands are blocked)" if ENFORCE
                               else "WATCH (check + print only, nothing is blocked)"))
     print(summary())
+    print("[proxy] model proxy: " + (("WATCH only" if MODEL_MODE == "watch" else "ON, can block") + " (" + model_proxy.MODEL_FILE + ")" if MODEL_ON else "off"))
     while True:
         action = agent.receive_action()                # wait from 5000
         raw("from agent", action)

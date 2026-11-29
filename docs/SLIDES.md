@@ -61,7 +61,7 @@ BLOCKED
 
 > "Proxies don't serve dashboards; they write logs, and we build views from them. In a 2 h 44 min live run, 84 commands were blocked by history, mostly restoring power to a burning rack or releasing gas with someone inside. 37 gas releases were allowed, every one in a rack empty for all 10 readings."
 
-(Shahzeb: recorded agent output / dataset goes here or on its own slide.)
+(Recorded agent output and the training dataset can go here or on their own slide.)
 
 ---
 
@@ -77,6 +77,6 @@ BLOCKED
 ### Likely judge questions
 
 - **"What if the AI writes a bad rule?"** It's replayed against recorded history and critical cases first; rejected rules never run, and the fixed safety floor can't be loosened.
-- **"What if the internet is down?"** Rules are written ahead of time. At runtime every proxy and the watchdog run locally.
-- **"Isn't blocking too much dangerous?"** Protective actions are never blocked, and the watchdog performs them on its own.
+- **"What if the internet is down?"** Rules are written ahead of time. At runtime every proxy runs locally.
+- **"Isn't blocking too much dangerous?"** Protective actions (alarm, evacuation, unlocking doors) are never blocked.
 - **"Is this hard-coded?"** No device names in the code. Rules come from the plant's own risk labels and thresholds.

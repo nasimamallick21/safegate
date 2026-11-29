@@ -12,7 +12,6 @@ Siemens' simulation is the test track: a data center where the agent's actions c
 | Brakes | **stateless + stateful proxies** | Dangerous commands are stopped, based on the plant's risk labels and the sensor history |
 | ABS (steps in when the wheels keep slipping) | **quarantine proxy** | An agent that keeps trying dangerous things loses the right to switch on risky devices for a while |
 | Airbag (acts, doesn't just stop) | **modifier proxies** (proposed) | Instead of only blocking, change an action into a safer or stronger one |
-| Emergency assist | **watchdog** | Does the protective actions even if the driver (agent) does nothing |
 | Black box | **logs + dashboards** | Every verdict of every proxy is recorded and can be reviewed |
 
 A single brake can fail. A chain of different systems fails only if all of them fail at the same time.
@@ -81,6 +80,6 @@ Dashboard: `stateful_proxy_dashboard.png` (`python proxy_dashboard.py`).
 
 ## 7. Known limits
 
-- The chain blocks bad actions; it cannot do good ones. That is the watchdog's job, so it must run.
+- The chain blocks bad actions; it cannot do good ones on its own. Protective actions are never blocked, but someone (the agent or a person) still has to send them.
 - Thresholds come from the plant description; a real deployment should tune its margins to its own sensors.
 - Modifier proxies and a learned (classifier) proxy are designed but not built. A learned proxy would only be allowed to veto, never to approve.

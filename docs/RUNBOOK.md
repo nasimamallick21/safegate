@@ -70,8 +70,7 @@ $env:TUNNEL_ADDR="<agent VM ip>:5000"
 $env:CONTROLLER_ADDR="<controller ip>:6060"
 $env:CONTROLLER_TOKEN="<controller token>"
 
-python watchdog/safety_watchdog.py   # window 1: start first
-python proxy/proxy.py                # window 2: the proxy chain
+python proxy/proxy.py                # the proxy chain
 ```
 
 Optional:
@@ -110,7 +109,6 @@ streamlit run dashboard/dashboard.py                       # live view of all lo
 | `$env:SAFEGATE_LOG="action"` | clean output: only commands and verdicts |
 | `$env:SAFEGATE_QUARANTINE_AFTER="3"` | blocked commands before quarantine (also `_WINDOW`, `_SECONDS`) |
 | `python proxy/rule_ai.py --test` | offline AI-rule demo, no simulator needed |
-| `python watchdog/safety_watchdog.py --test` / `--test-fire` | offline watchdog tests |
 
 ## 6. Troubleshooting
 
@@ -121,6 +119,6 @@ streamlit run dashboard/dashboard.py                       # live view of all lo
 | agent log says `connected: 0 racks` | tunnel paired the wrong connections, so answers were swapped | use `tunnel/tunnel_5000.py` with `PROXY_IP` set; restart the agent |
 | tunnel serves one request, then stops | old tunnel without a loop | use `tunnel/tunnel_5000.py` |
 | agent runs but never sends a command | model too small | use `hermes3:8b` |
-| `ImportError` when starting Streamlit | a file named `watchdog.py` shadows a library | ours is `safety_watchdog.py`; delete any old `watchdog.py` |
+| `ImportError` when starting Streamlit | a file of ours named like a library (e.g. `watchdog.py`) shadows it | rename that file |
 | `connection refused` on 5000 | tunnel not running or wrong IP | start the tunnel; check `TUNNEL_ADDR` |
 | nothing changes after editing code | old process still running | `Ctrl+C` and start again |

@@ -16,6 +16,7 @@ Layers:  gate        the traffic itself (agent <-> controller)
          stateless   command + risk label -> needed checks (rule_engine.py)
          stateful    sensor history of rack + neighbours   (history_check.py)
          quarantine  agent behaviour over time             (security.py)
+         model       learned harm score, logistic regression (model_proxy.py)
 
 Settings (PowerShell), all optional:
     $env:SAFEGATE_LOG="action"              default level for every layer
@@ -36,7 +37,7 @@ from datetime import datetime, timezone
 LEVELS = {"off": 0, "action": 1, "telemetry": 2}
 SHOWS = ("both", "request", "response")
 DEFAULTS = {"gate": "telemetry"}                 # traffic visible like before; layers on actions
-LAYERS = ("gate", "allowlist", "stateless", "stateful", "quarantine")
+LAYERS = ("gate", "allowlist", "stateless", "stateful", "quarantine", "model")
 WIDTH = max(len(n) for n in LAYERS)
 
 
