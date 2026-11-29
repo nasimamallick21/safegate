@@ -1,0 +1,5 @@
+requests        # watchdog, dashboard
+matplotlib      # dashboard/proxy_dashboard.py
+pandas          # dashboard/dashboard.py
+streamlit       # dashboard/dashboard.py
+anthropic       # proxy/rule_ai.py (optional), legacy/dec_ai.py

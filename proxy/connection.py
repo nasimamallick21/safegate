@@ -164,7 +164,10 @@ class Link:
                 self.sock = s
                 self.gen += 1
                 self.connected.set()
-                print(f"[{self.name}] connected to {self.addr}")
+                if not getattr(self, "quiet", False):
+                    print(f"[{self.name}] connected to {self.addr}")
+                self.last_msg = None
+                self.quiet = False
                 f = s.makefile("rb")
                 while True:
                     msg = HttpMessage.read_from(f)
@@ -192,9 +195,13 @@ class Link:
                 except OSError:
                     pass
                 if planned:
+                    self.quiet = True            # normal reconnect: don't print it
                     time.sleep(0.05)             # normal close (e.g. tunnel ends a pair): reconnect at once
                     continue
-                print(f"[{self.name}] connection lost ({e}), reconnecting in 1 s")
+                msg = f"[{self.name}] connection lost ({e}), retrying every second"
+                if msg != getattr(self, "last_msg", None):   # print each problem once, not every second
+                    print(msg)
+                    self.last_msg = msg
                 time.sleep(1)
 
     def send(self, msg: HttpMessage, wait_s: float = 10, reply: bool = False):

@@ -1,2 +1,16 @@
-﻿*.jsonl
+# logs and generated files
+*.jsonl
+*.log
+rules.json
+run*.png
+
+# Python
 __pycache__/
+*.pyc
+.venv/
+
+# secrets and challenge material: never commit
+.env
+capabilities.json
+sensors.json
+USB Drive/
