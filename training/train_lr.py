@@ -13,7 +13,7 @@ seen in training. The final model is then fitted on all rows and saved as plain 
     python3 train_lr.py data/run-20261128-230908            # exports with threshold 0.28
     python3 train_lr.py data/run-20261128-230908 0.25       # another threshold
 
-Writes ../models/lr_new.json (used by SafeGate) and ../models/lr_results.json.
+Writes ../models/lr_new.json (used by SafeGate); the evaluation numbers go to <run_dir>/lr_results.json.
 """
 
 import json
@@ -136,9 +136,9 @@ def main():
         show(res)
         if loader is load_new:
             export(final, inputs, threshold, os.path.join(out_dir, "lr_new.json"))
-    with open(os.path.join(out_dir, "lr_results.json"), "w") as f:
+    with open(os.path.join(run_dir, "lr_results.json"), "w") as f:
         json.dump(results, f, indent=1)
-    print(f"\nresults -> {out_dir}/lr_results.json, exported model (threshold {threshold:g}) -> {out_dir}/lr_new.json")
+    print(f"\nresults -> {run_dir}/lr_results.json, exported model (threshold {threshold:g}) -> {out_dir}/lr_new.json")
 
 
 if __name__ == "__main__":
