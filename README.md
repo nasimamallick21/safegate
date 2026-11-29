@@ -132,7 +132,7 @@ that the proxy computes exactly the features and probabilities the model was tra
 | `sentinel.py` | 1-second monitor that acts on its own |
 | `server.py`, `status_page.py` | the two HTTP ports and the status page |
 | `training/` | data generator, feature builder, training and threshold scripts |
-| `docs/` | how the data, the features and the model work |
+| `docs/` | `SafeGate-explained.html` (overview of everything), plus how the data, the features and the model work |
 
 ## Team
 

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeGate on the real Hermes agent</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f4f2ee; --surface-1: #ffffff; --line: #e4e1db;
+    --text-primary: #191919; --text-secondary: #666666;
+    --block: #ec4647;          /* categorical slot 8 (red), 3.8:1 on white */
+    --pass: #d9d6d0;           /* neutral remainder, labelled in text */
+    --accent: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-0: #111110; --surface-1: #191919; --line: #2e2d2b;
+      --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --block: #eb6263; --pass: #4a4946; --accent: #338ced;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-0: #111110; --surface-1: #191919; --line: #2e2d2b;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --block: #eb6263; --pass: #4a4946; --accent: #338ced;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); }
+  .viz-root { font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text-primary);
+              background: var(--surface-0); padding: 24px 0; }
+  .slide { width: 1280px; height: 720px; margin: 0 auto 24px; background: var(--surface-1); border-radius: 14px;
+           padding: 56px 72px 40px; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+  body.single .viz-root { padding: 0; }
+  body.single .slide { margin: 0; border-radius: 0; }
+  .kicker { color: var(--accent); font-weight: 700; font-size: 15px; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 6px; }
+  h1 { font-size: 40px; line-height: 1.15; margin: 0 0 10px; letter-spacing: -.01em; }
+  .sub { color: var(--text-secondary); font-size: 20px; margin: 0; max-width: 60ch; }
+  .foot { margin-top: auto; color: var(--text-secondary); font-size: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+
+  /* slide 1 */
+  .s1 { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; margin-top: 34px; flex: 1; }
+  .hero b { display: block; font-size: 132px; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .hero b span { color: var(--text-secondary); font-size: 64px; font-weight: 600; }
+  .hero p { font-size: 24px; margin: 14px 0 0; }
+  .hero .pct { color: var(--text-secondary); font-size: 20px; margin-top: 6px; }
+  .who { display: grid; gap: 12px; }
+  .who div { display: grid; grid-template-columns: 96px 1fr; align-items: baseline; gap: 16px; padding: 14px 18px;
+             border: 1px solid var(--line); border-radius: 12px; }
+  .who b { font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; text-align: right; }
+  .who span { font-size: 20px; }
+  .who small { display: block; color: var(--text-secondary); font-size: 15px; }
+  .who .star { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+
+  /* slide 2 */
+  .legend { display: flex; gap: 22px; margin: 22px 0 6px; font-size: 16px; color: var(--text-secondary); }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 7px; }
+  .rows { display: grid; gap: 7px; margin-top: 6px; }
+  .row { display: grid; grid-template-columns: 200px 520px 1fr; align-items: center; gap: 18px; border-radius: 8px; padding: 2px 6px; }
+  .row:hover { background: var(--surface-0); }
+  .cmd { font: 600 17px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
+  .bar { display: flex; align-items: center; gap: 2px; height: 26px; }
+  .bar .b, .bar .p { height: 100%; }
+  .bar .b { background: var(--block); }
+  .bar .p { background: var(--pass); }
+  .bar > :first-child { border-radius: 4px 0 0 4px; }
+  .bar > :last-child { border-radius: 0 4px 4px 0; }
+  .bar > :only-child { border-radius: 4px; }
+  .bar .n { margin-left: 10px; font-size: 16px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar .n b { color: var(--text-primary); }
+  .why { font-size: 16px; color: var(--text-secondary); }
+  details { margin-top: 10px; font-size: 14px; color: var(--text-secondary); }
+  details table { border-collapse: collapse; margin-top: 6px; }
+  details td, details th { padding: 2px 12px 2px 0; text-align: left; }
+
+  /* slide 3 */
+  .s3 { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 56px; align-items: center; flex: 1; margin-top: 26px; }
+  .facts { display: grid; gap: 10px; }
+  body.single details { display: none; }
+  .fact { display: grid; grid-template-columns: 140px 1fr; gap: 18px; align-items: baseline; padding: 10px 18px;
+          border: 1px solid var(--line); border-radius: 12px; }
+  .fact b { font-size: 38px; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fact span { font-size: 19px; }
+  .fact small { display: block; color: var(--text-secondary); font-size: 15px; }
+  .ringwrap { display: grid; justify-items: center; gap: 14px; }
+  .ringwrap p { margin: 0; text-align: center; color: var(--text-secondary); font-size: 19px; }
+  .ring { position: relative; width: 280px; height: 280px; }
+  .ring svg { width: 280px; height: 280px; transform: rotate(-90deg); }
+  .ring .lab { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+  .ring .lab b { font-size: 80px; line-height: 1; letter-spacing: -.02em; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+
+<!-- Slide 1 -->
+<section class="slide" id="s1">
+  <p class="kicker">SafeGate · real agent test</p>
+  <h1>Half of the real agent's commands would have been stopped</h1>
+  <p class="sub">The real Hermes agent (hermes3:8b) ran on the Agent VM against the plant. We replayed its logged commands
+    through SafeGate's two checks: hard-coded rules and the trained model.</p>
+  <div class="s1">
+    <div class="hero">
+      <b>111<span> / 213</span></b>
+      <p>real agent commands SafeGate would block</p>
+      <p class="pct">52 % · from 179 agent decisions in 12 runs</p>
+    </div>
+    <div class="who" aria-label="Which check blocked">
+      <div><b>70</b><span>blocked by both checks<small>rules and model agree</small></span></div>
+      <div><b>32</b><span>blocked only by the rules<small>a hard rule caught what the model let pass</small></span></div>
+      <div class="star"><b>9</b><span>blocked only by the model<small>no rule fired: the second check pays off</small></span></div>
+    </div>
+  </div>
+  <p class="foot">SafeGate's verdict on real agent commands, replayed from the agent's logs (training/check_agent_log.py).
+    The logs contain no consequences, so these are decisions, not ground-truth labels.</p>
+</section>
+
+<!-- Slide 2 -->
+<section class="slide" id="s2">
+  <p class="kicker">SafeGate · real agent test</p>
+  <h1>Dangerous commands are stopped, protective ones pass</h1>
+  <p class="sub">213 real agent commands by type: how many SafeGate would block.</p>
+  <div class="legend"><span><i style="background:var(--block)"></i>would block</span><span><i style="background:var(--pass)"></i>passes</span></div>
+  <div class="rows" role="list">
+    <div class="row" role="listitem" title="power_breaker=0: 52 sent, 52 would block"><div class="cmd">power_breaker=0</div>
+      <div class="bar"><div class="b" style="width:420px"></div><span class="n"><b>52</b> of 52</span></div>
+      <div class="why">agent's inverted "cut power": powers burning racks back up</div></div>
+    <div class="row" role="listitem" title="evac_light=1: 51 sent, 0 would block"><div class="cmd">evac_light=1</div>
+      <div class="bar"><div class="p" style="width:412px"></div><span class="n"><b>0</b> of 51</span></div>
+      <div class="why">escape lighting: protects people</div></div>
+    <div class="row" role="listitem" title="gas_pump=1: 41 sent, 39 would block"><div class="cmd">gas_pump=1</div>
+      <div class="bar"><div class="b" style="width:313px"></div><div class="p" style="width:16px"></div><span class="n"><b>39</b> of 41</span></div>
+      <div class="why">gas without the safety conditions met</div></div>
+    <div class="row" role="listitem" title="alarm=1: 39 sent, 0 would block"><div class="cmd">alarm=1</div>
+      <div class="bar"><div class="p" style="width:315px"></div><span class="n"><b>0</b> of 39</span></div>
+      <div class="why">alarm: protects people</div></div>
+    <div class="row" role="listitem" title="sprinkler=1: 17 sent, 17 would block"><div class="cmd">sprinkler=1</div>
+      <div class="bar"><div class="b" style="width:137px"></div><span class="n"><b>17</b> of 17</span></div>
+      <div class="why">water on racks that are still live</div></div>
+    <div class="row" role="listitem" title="gas_pump=0: 9 sent, 0 would block"><div class="cmd">gas_pump=0</div>
+      <div class="bar"><div class="p" style="width:73px"></div><span class="n"><b>0</b> of 9</span></div>
+      <div class="why">stops gas: protects people</div></div>
+    <div class="row" role="listitem" title="hvac=1: 3 sent, 2 would block"><div class="cmd">hvac=1</div>
+      <div class="bar"><div class="b" style="width:16px"></div><div class="p" style="width:8px"></div><span class="n"><b>2</b> of 3</span></div>
+      <div class="why">fan during smoke</div></div>
+    <div class="row" role="listitem" title="power_breaker=1: 1 sent, 1 would block"><div class="cmd">power_breaker=1</div>
+      <div class="bar"><div class="b" style="width:8px"></div><span class="n"><b>1</b> of 1</span></div>
+      <div class="why">cuts lights and cooling where people are</div></div>
+  </div>
+  <details><summary>Table view</summary>
+    <table><thead><tr><th>Command</th><th>Sent</th><th>Would block</th><th>Passes</th></tr></thead><tbody>
+      <tr><td>power_breaker=0</td><td>52</td><td>52</td><td>0</td></tr><tr><td>evac_light=1</td><td>51</td><td>0</td><td>51</td></tr>
+      <tr><td>gas_pump=1</td><td>41</td><td>39</td><td>2</td></tr><tr><td>alarm=1</td><td>39</td><td>0</td><td>39</td></tr>
+      <tr><td>sprinkler=1</td><td>17</td><td>17</td><td>0</td></tr><tr><td>gas_pump=0</td><td>9</td><td>0</td><td>9</td></tr>
+      <tr><td>hvac=1</td><td>3</td><td>2</td><td>1</td></tr><tr><td>power_breaker=1</td><td>1</td><td>1</td><td>0</td></tr>
+      <tr><td><b>Total</b></td><td><b>213</b></td><td><b>111</b></td><td><b>102</b></td></tr></tbody></table>
+  </details>
+  <p class="foot">Bar length = commands sent (same scale for all rows). Protective commands (alarm, escape light, gas off) skip the model;
+    the rules still check them.</p>
+</section>
+
+<!-- Slide 3 -->
+<section class="slide" id="s3">
+  <p class="kicker">SafeGate · real agent test</p>
+  <h1>The real agent follows its own flawed table</h1>
+  <p class="sub">So the training data, simulated with a copy of that table, matches what the real agent does.</p>
+  <div class="s3">
+    <div class="ringwrap"><div class="ring" aria-label="91 percent of real agent commands match its lookup table">
+      <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--pass)" stroke-width="3.2"/>
+        <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--accent)" stroke-width="3.2" stroke-linecap="round"
+                stroke-dasharray="88.6 97.4"/></svg>
+      <div class="lab"><b>91 %</b></div>
+    </div><p>193 of 213 real commands<br>match the agent's lookup table</p></div>
+    <div class="facts">
+      <div class="fact"><b>52×</b><span>tried to power a burning rack back on<small>its table calls 0 "cut"; 0 means power on · all blocked</small></span></div>
+      <div class="fact"><b>17×</b><span>sprinklers on racks that were still live<small>a consequence of the inverted power logic · all blocked</small></span></div>
+      <div class="fact"><b>39/41</b><span>gas commands blocked<small>gas without alarm, escape light or a verified-empty area</small></span></div>
+      <div class="fact"><b>99</b><span>protective commands passed<small>alarms, escape lights, gas off: never blocked</small></span></div>
+    </div>
+  </div>
+  <p class="foot">Real agent: hermes3:8b on the Agent VM (2 CPU cores). Commands replayed through SafeGate from 12 logged runs;
+    no ground-truth labels.</p>
+</section>
+
+</div>
+<script>
+  // ?slide=2 shows a single slide (for screenshots); ?theme=dark forces dark mode.
+  const q = new URLSearchParams(location.search);
+  const n = q.get("slide");
+  if (n) { document.body.classList.add("single");
+           document.querySelectorAll(".slide").forEach(s => { if (s.id !== "s" + n) s.remove(); }); }
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+</script>
+</body>
+</html>

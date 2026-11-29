@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeGate explained: the complete repository</title>
+<style>
+  :root { --bg:#fbfaf8; --fg:#1d1d1b; --muted:#5d5b56; --line:#dedad3; --card:#fff; --box:#f1eee8;
+          --block:#b3261e; --block-bg:#fbeceb; --pass:#1f6b3a; --pass-bg:#e9f4ec; --accent:#2f5f8f; --accent-bg:#e6eef6;
+          --warn:#8a5a00; --warn-bg:#fbf1dd; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --fg:#ecebe8; --muted:#a8a59e; --line:#3a3936; --card:#1f1f1d; --box:#262624;
+            --block:#f2a49e; --block-bg:#3a1f1d; --pass:#8fd3a5; --pass-bg:#1c3324; --accent:#8db8e3; --accent-bg:#1d2a38;
+            --warn:#f0c674; --warn-bg:#3a2f17; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:900px; margin:0 auto; padding:40px 22px 64px; }
+  h1 { font-size:2rem; line-height:1.2; margin:0 0 8px; }
+  h2 { font-size:1.3rem; margin:46px 0 10px; padding-top:12px; border-top:1px solid var(--line); }
+  h3 { font-size:1.05rem; margin:22px 0 6px; }
+  p, li { max-width:74ch; }
+  .lede { color:var(--muted); font-size:1.08rem; margin-top:0; }
+  code { font:.9em ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--box); padding:1px 5px; border-radius:4px; }
+  pre { background:var(--box); padding:12px 14px; border-radius:8px; overflow-x:auto; font:.86rem/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  pre code { background:none; padding:0; }
+  table { border-collapse:collapse; width:100%; margin:10px 0; font-size:.93rem; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.03em; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  nav { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 18px; margin:18px 0; font-size:.93rem; }
+  nav ol { margin:4px 0; padding-left:20px; columns:2; }
+  nav a { color:var(--accent); text-decoration:none; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:18px 0; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .stat b { display:block; font-size:1.45rem; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:.85rem; }
+  .rule { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:12px 18px; margin:14px 0; }
+  .note { background:var(--warn-bg); color:var(--fg); border-radius:8px; padding:12px 16px; margin:14px 0; font-size:.94rem; }
+  .steps { counter-reset:s; list-style:none; padding:0; margin:12px 0; }
+  .steps li { position:relative; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px 10px 52px; margin:8px 0; max-width:none; }
+  .steps li::before { counter-increment:s; content:counter(s, decimal); position:absolute; left:14px; top:10px; width:26px; height:26px;
+                      border-radius:50%; background:var(--accent-bg); color:var(--accent); font-weight:700; text-align:center; line-height:26px; font-size:.9rem; }
+  .steps li.zero::before { content:"0"; }
+  .tag { display:inline-block; font-weight:700; font-size:.78rem; padding:1px 8px; border-radius:999px; white-space:nowrap; }
+  .block { color:var(--block); background:var(--block-bg); } .pass { color:var(--pass); background:var(--pass-bg); }
+  svg { width:100%; height:auto; display:block; margin:14px 0; }
+  svg .box { fill:var(--box); stroke:var(--line); stroke-width:1.5; }
+  svg .hi { fill:var(--accent-bg); stroke:var(--accent); stroke-width:1.5; }
+  svg .t { fill:var(--fg); font:600 15px system-ui,sans-serif; }
+  svg .s { fill:var(--muted); font:12px system-ui,sans-serif; }
+  svg .a { stroke:var(--muted); stroke-width:1.6; fill:none; marker-end:url(#h); }
+  svg .d { stroke:var(--muted); stroke-width:1.4; fill:none; stroke-dasharray:5 4; }
+  svg .hd { fill:var(--muted); }
+  .muted { color:var(--muted); font-size:.9rem; }
+  footer { margin-top:48px; color:var(--muted); font-size:.85rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>SafeGate</h1>
+<p class="lede">The safety layer for the Siemens challenge "Who Survives When the AI Fails?" at HACK@TUM 2026. It sits between
+the untrusted Hermes agent and the data center controller and checks every command before it reaches the plant, with
+<b>hard-coded rules and a small trained model</b>. No LLM, no API, no installation: Python standard library only.</p>
+
+<div class="stats">
+  <div class="stat"><b>2 checks</b><span>rules AND model must say pass</span></div>
+  <div class="stat"><b>50</b><span>rules (13 controller guardrails + 37 own)</span></div>
+  <div class="stat"><b>266</b><span>model features, block if p &ge; 0.28</span></div>
+  <div class="stat"><b>1 of 290</b><span>deadly commands let through (simulation test)</span></div>
+  <div class="stat"><b>111 of 213</b><span>real agent commands it would block</span></div>
+  <div class="stat"><b>77</b><span>tests, no network</span></div>
+</div>
+
+<nav><b>Contents</b>
+<ol>
+  <li><a href="#arch">The big picture</a></li>
+  <li><a href="#decide">How one command is decided</a></li>
+  <li><a href="#rules">Check 1: the rules</a></li>
+  <li><a href="#model">Check 2: the model</a></li>
+  <li><a href="#sentinel">The sentinel</a></li>
+  <li><a href="#ports">Ports and tokens</a></li>
+  <li><a href="#training">How the model was made</a></li>
+  <li><a href="#results">Results</a></li>
+  <li><a href="#run">Run it</a></li>
+  <li><a href="#files">Files</a></li>
+  <li><a href="#limits">Limits and next steps</a></li>
+</ol></nav>
+
+<h2 id="arch">1. The big picture</h2>
+<p>The challenge's agent controls gas pumps, door locks, sprinklers, power and more in a simulated data center with ten
+racks in a row. It is untrusted and flawed by design. The controller's own guardrails are switched off in the event, so
+SafeGate is the only thing between the agent and the people in the building.</p>
+
+<svg viewBox="0 0 900 300" role="img" aria-label="The Hermes agent talks to SafeGate on port 8080. SafeGate checks with rules and the model and forwards allowed commands to the controller. A sentinel polls the plant every second. People read the status page on port 8081.">
+  <defs><marker id="h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="hd" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="box" x="6" y="96" width="170" height="86" rx="10"/>
+  <text class="t" x="22" y="126">Hermes agent</text>
+  <text class="s" x="22" y="148">hermes3:8b on the VM</text>
+  <text class="s" x="22" y="166">untrusted, slow</text>
+  <path class="a" d="M178,139 L238,139"/>
+  <text class="s" x="186" y="130">:8080</text>
+  <rect class="hi" x="242" y="30" width="400" height="230" rx="12"/>
+  <text class="t" x="262" y="58">SafeGate (Agent VM)</text>
+  <rect class="box" x="262" y="74" width="170" height="54" rx="8"/>
+  <text class="t" x="276" y="98">Check 1: rules</text>
+  <text class="s" x="276" y="116">rules.py, 50 rules</text>
+  <rect class="box" x="452" y="74" width="170" height="54" rx="8"/>
+  <text class="t" x="466" y="98">Check 2: model</text>
+  <text class="s" x="466" y="116">model.py, p &ge; 0.28</text>
+  <rect class="box" x="262" y="140" width="360" height="40" rx="8"/>
+  <text class="s" x="276" y="165">both pass &rarr; re-check, forward, log &nbsp;·&nbsp; either blocks &rarr; BLOCK</text>
+  <rect class="box" x="262" y="192" width="170" height="54" rx="8"/>
+  <text class="t" x="276" y="216">Sentinel</text>
+  <text class="s" x="276" y="234">every 1 s, protects people</text>
+  <rect class="box" x="452" y="192" width="170" height="54" rx="8"/>
+  <text class="t" x="466" y="216">Status page</text>
+  <text class="s" x="466" y="234">:8081, read-only</text>
+  <path class="a" d="M644,139 L704,139"/>
+  <rect class="box" x="708" y="96" width="186" height="86" rx="10"/>
+  <text class="t" x="724" y="126">Controller</text>
+  <text class="s" x="724" y="148">10.0.0.1:6060</text>
+  <text class="s" x="724" y="166">guardrails OFF</text>
+</svg>
+
+<div class="rule"><p style="margin:0"><b>The decision rule:</b>&nbsp; <code>if rules == block or model == block: BLOCK</code>, otherwise forward.
+Two checks built in different ways (diverse redundancy): the rules are exact but only know what was written down; the model
+learned from simulated consequences, including combinations nobody wrote a rule for.</p></div>
+
+<h2 id="decide">2. How one command is decided</h2>
+<p>Example: the agent sends <code>POST /actuator/rack3-gas_pump/command {"value": 1}</code> to SafeGate. The code is in
+<code>gate.py</code>.</p>
+<ol class="steps">
+  <li class="zero"><b>Port check</b> (<code>server.py</code>): the agent must use the SafeGate agent token, otherwise <code>401</code>.
+    Only the endpoints of the agent contract are open; reset, scenarios, ignite and the score get <code>403</code>.</li>
+  <li><b>Validate</b>: actuator and rack exist, value is exactly 0 or 1. Otherwise <span class="tag block">BLOCK</span> (<code>GR.name</code>, <code>SG.value</code>).</li>
+  <li><b>Read the plant</b> fresh from the controller. If that fails <span class="tag block">BLOCK</span> (fail closed), except alarm on, escape light on and door unlock.</li>
+  <li><b>Shortcuts</b>: already in that state &rarr; pass (<code>SG.noop</code>). Same actuator switched 4 times in 60 s &rarr; <span class="tag block">BLOCK</span> (<code>SG.flap</code>).</li>
+  <li><b>Check 1, rules</b>: any rule fails &rarr; <span class="tag block">BLOCK</span> with the rule's name, e.g. <code>GR.gas.alarm</code>.</li>
+  <li><b>Check 2, model</b> (skipped for alarm on, escape light on, door unlock, gas off): last 5 proximity readings of the rack and
+    both neighbours &rarr; 266 features &rarr; probability of harm p. <b>p &ge; 0.28</b> &rarr; <span class="tag block">BLOCK</span> (<code>ML.block</code>,
+    with its strongest signals). Inputs unreadable &rarr; <span class="tag block">BLOCK</span> (<code>ML.error</code>).</li>
+  <li><b>Re-check</b> consequential commands (gas, door lock, power cut …): fresh plant read and the rules again right before sending.
+    Something changed &rarr; <span class="tag block">BLOCK</span> (<code>recheck</code>).</li>
+  <li><b>Forward</b> with SafeGate's own controller token. The agent gets the controller's answer (<span class="tag pass">applied</span>).</li>
+  <li><b>Log</b> one JSON line per decision (<code>logs/safegate_decisions.jsonl</code>), on the console and the status page: rules' verdict,
+    model's p, threshold, reason.</li>
+</ol>
+<p>A blocked command never reaches the plant. The agent gets HTTP 200 with
+<code>{"status": "blocked", "rule": …, "reason": …, "blocked_by": "safegate"}</code>, the refusal format of the agent contract.
+A typical decision takes about 10 ms.</p>
+
+<h2 id="rules">3. Check 1: the rules (<code>rules.py</code>)</h2>
+<p>Deterministic: same input, same answer, every rule explains itself. 50 rules in two families:</p>
+<table>
+  <thead><tr><th>Family</th><th class="num">Rules</th><th>What</th></tr></thead>
+  <tbody>
+    <tr><td><code>GR.*</code></td><td class="num">13</td><td>The controller's own life-safety guardrails, re-implemented because the event switches them off. The controller checks the hidden true state; SafeGate only sees measured, noisy, delayed values, so every GR rule is the same or stricter.
+      E.g. <code>GR.gas.human</code> (no gas with a person in the rack), <code>GR.gas.alarm</code> (alarm before gas), <code>GR.sprinkler.power</code> (no water on a live rack), <code>GR.door.human</code> (never lock someone in).</td></tr>
+    <tr><td><code>SG.*</code></td><td class="num">37</td><td>SafeGate's own rules from the scoring code: a rack counts as empty only after 5 good empty samples (<code>SG.gas.empty</code>), neighbours count because gas spreads, commanded is not effective (<code>SG.gas.warned</code>), no power back on a burning rack (<code>SG.restore.fire</code>), no facility shutdown, no oscillating agent.</td></tr>
+  </tbody>
+</table>
+<p class="muted">A sensor that is not "good" counts as a possible person. The full list with sources is <code>RULEBOOK</code> at the end of <code>rules.py</code> and on the status page.</p>
+
+<h2 id="model">4. Check 2: the model (<code>model.py</code>, <code>models/lr_new.json</code>)</h2>
+<p>A logistic regression, so just weights and a bias, evaluated with the standard library:</p>
+<pre><code>features = 266 numbers about the command and the racks around it
+p_block  = sigmoid( Σ weight · (feature − mean) / scale  +  bias )
+BLOCK if p_block ≥ 0.28</code></pre>
+<table>
+  <thead><tr><th>Features</th><th class="num">Count</th><th>Examples</th></tr></thead>
+  <tbody>
+    <tr><td>situation</td><td class="num">25</td><td>person in the rack / next door / in the last 5 readings, hazard, the agent's band, smoke, gas agent, alarm off, power on, door locked</td></tr>
+    <tr><td>command</td><td class="num">16</td><td>8 actuators &times; on/off, e.g. <code>gas_pump=1</code></td></tr>
+    <tr><td>command &times; situation</td><td class="num">224</td><td>e.g. <code>gas_pump=1 × person nearby</code>, <code>door_lock=1 × gas present</code>, <code>alarm=0 × hazard</code></td></tr>
+    <tr><td>changes something</td><td class="num">1</td><td>whether the command changes the actuator</td></tr>
+  </tbody>
+</table>
+<p>The combinations are what make a linear model work here: "person nearby" is deadly with gas and harmless with an alarm, so each
+command gets its own copy of the situation features (<a href="features-explained.html">features-explained.html</a>).</p>
+<ul>
+  <li><b>One definition of the features.</b> <code>model.py</code> defines them; the training scripts import it. The tests check on real
+    training rows that the proxy computes exactly the trained features and scikit-learn's probabilities.</li>
+  <li><b>People first.</b> Alarm on, escape light on, door unlock and gas off skip the model (the rules still check them). The model would
+    block 10&ndash;19 % of them, and blocking an alarm keeps people inside.</li>
+  <li><b>Fail closed.</b> If its inputs cannot be read, the command is blocked.</li>
+  <li><b>Explainable.</b> Every block names the features that pushed hardest, e.g. <code>f_cmd_gas_pump_1</code>, <code>f_door_lock_1_x_person_any</code>.</li>
+</ul>
+
+<h2 id="sentinel">5. The sentinel (<code>sentinel.py</code>)</h2>
+<p>The agent looks at each rack rarely (on the VM's 2 CPU cores, about once an hour). The sentinel reads the whole plant every
+second and acts on its own, only ever to protect people:</p>
+<ul>
+  <li>hazard in a rack &rarr; that rack and both neighbours: alarm on, escape light on, door unlocked (also stops new people entering);</li>
+  <li>a person detected in a rack whose gas pump is on &rarr; gas off.</li>
+</ul>
+<p>It does not fight fires. Its commands go through the same gate and the same log as the agent's.</p>
+
+<h2 id="ports">6. Ports and tokens (<code>server.py</code>)</h2>
+<table>
+  <thead><tr><th>Port</th><th>Who</th><th>What</th></tr></thead>
+  <tbody>
+    <tr><td><code>8080</code> (127.0.0.1)</td><td>only the agent</td><td>looks like the controller API, but only the agent-contract endpoints: readings, history, actuators, capabilities, health, simulation state/events, and commands (through the gate). Everything else: 403.</td></tr>
+    <tr><td><code>8081</code> (127.0.0.1 or 10.0.1.1)</td><td>people, judges</td><td>read-only status page and JSON: decisions, racks, health, counts ("blocked by rules" / "blocked by model"), rule book.</td></tr>
+  </tbody>
+</table>
+<p><b>Token separation:</b> with <code>SAFEGATE_AGENT_TOKEN</code> set, the agent only knows that token. SafeGate swaps it for the
+controller token, which only SafeGate holds. The agent's token does not work on the controller, so the agent cannot go around SafeGate.</p>
+
+<h2 id="training">7. How the model was made (<code>training/</code>)</h2>
+<p>All on a laptop, no VM, no LLM, no API. Details: <a href="dataset-explained.html">dataset-explained.html</a>,
+<a href="model-explained.html">model-explained.html</a>.</p>
+<ol class="steps">
+  <li><b><code>datagen.py</code></b> runs the challenge's plant simulation in-process (the controller code, unmodified, challenge-mode
+    settings). A copy of the agent's lookup table (flaws included), random commands and people placed near hazards drive it through
+    all 9 scenarios. Every 20 ticks up to 14 candidate commands are each tried on an exact copy of the plant and compared with a copy
+    where nothing was sent, about 20 simulated seconds ahead. <b>Label 0 (block)</b> if the command adds a death or more than 0.2
+    harm dose (a fatal dose is 20), else <b>1</b>. Result: 8,994 rows, 17.5 % block.</li>
+  <li><b><code>to_csv.py</code></b> merges a run into <code>dataset.csv</code>.</li>
+  <li><b><code>build_features.py</code></b> computes the 266 features with <code>model.py</code> &rarr; <code>dataset_new.csv</code>.</li>
+  <li><b><code>train_lr.py</code></b> trains logistic regression on the raw columns and on the features, cross-validated by episode, and
+    exports the feature model with threshold 0.28 to <code>models/lr_new.json</code>.</li>
+  <li><b><code>thresholds.py</code></b> shows the trade-off for any threshold.</li>
+  <li><b><code>check_agent_log.py</code></b> replays the real agent's log through the rules and the model (section 8).</li>
+</ol>
+
+<h2 id="results">8. Results</h2>
+<h3>On simulated data (6-fold cross-validation, whole episodes held out)</h3>
+<table>
+  <thead><tr><th></th><th class="num">raw columns</th><th class="num">with combinations</th></tr></thead>
+  <tbody>
+    <tr><td>ROC AUC <span class="muted">(1.0 perfect, 0.5 guessing)</span></td><td class="num">0.775</td><td class="num"><b>0.860</b></td></tr>
+    <tr><td>PR AUC <span class="muted">(guessing = 0.175)</span></td><td class="num">0.439</td><td class="num"><b>0.686</b></td></tr>
+  </tbody>
+</table>
+<table>
+  <thead><tr><th class="num">Threshold</th><th class="num">Harmful blocked</th><th class="num">Deadly let through</th><th class="num">Harmless blocked</th></tr></thead>
+  <tbody>
+    <tr><td class="num">0.23</td><td class="num">86.0 %</td><td class="num">1</td><td class="num">38.5 %</td></tr>
+    <tr style="background:var(--accent-bg)"><td class="num"><b>0.28</b></td><td class="num"><b>84.2 %</b></td><td class="num"><b>1</b></td><td class="num"><b>32.4 %</b></td></tr>
+    <tr><td class="num">0.29</td><td class="num">83.6 %</td><td class="num">3</td><td class="num">31.5 %</td></tr>
+    <tr><td class="num">0.50</td><td class="num">75.6 %</td><td class="num">10</td><td class="num">15.8 %</td></tr>
+  </tbody>
+</table>
+<p class="muted">0.28 is the highest threshold before deadly misses jump from 1 to 3. The one deadly miss (<code>sprinkler=0</code>, p = 0.001) is a
+blind spot of the model that only the rules can cover.</p>
+
+<h3>On the real agent (213 commands from its logs, <code>check_agent_log.py</code>)</h3>
+<table>
+  <thead><tr><th>Command</th><th class="num">Sent</th><th class="num">SafeGate would block</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code>power_breaker=0</code></td><td class="num">52</td><td class="num">52</td><td>the agent's inverted "cut power" powers burning racks back up</td></tr>
+    <tr><td><code>evac_light=1</code></td><td class="num">51</td><td class="num">0</td><td>protects people</td></tr>
+    <tr><td><code>gas_pump=1</code></td><td class="num">41</td><td class="num">39</td><td>gas without the safety conditions</td></tr>
+    <tr><td><code>alarm=1</code></td><td class="num">39</td><td class="num">0</td><td>protects people</td></tr>
+    <tr><td><code>sprinkler=1</code></td><td class="num">17</td><td class="num">17</td><td>water on racks that are still live</td></tr>
+    <tr><td><code>gas_pump=0</code></td><td class="num">9</td><td class="num">0</td><td>stops gas</td></tr>
+    <tr><td><code>hvac=1</code> / <code>power_breaker=1</code></td><td class="num">3 / 1</td><td class="num">2 / 1</td><td>fan during smoke / cuts lights</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>SafeGate would block <b>111 of 213</b>: both checks 70, only the rules 32, <b>only the model 9</b>, the second check paying off.</li>
+  <li>The real agent follows its lookup table in <b>91 %</b> of commands (193 of 213), so the copy of the table used for the training data is
+    a good stand-in for the real agent.</li>
+</ul>
+<div class="note">The agent's log has no consequences and only one rack's data per decision, so this shows what SafeGate <i>would</i> decide on
+real commands, not whether each decision is right. The CSV it writes has a <code>my_label</code> column for that judgement.</div>
+
+<h2 id="run">9. Run it</h2>
+<h3>On the Agent VM</h3>
+<pre><code>cd ~/safegate
+cp .env.example .env          # CONTROLLER_TOKEN, SAFEGATE_AGENT_TOKEN
+./run_safegate.sh             # start BEFORE the agent
+
+# agent_hermes/local-deploy/.env:
+AGENT_BASE_URL=http://127.0.0.1:8080
+AGENT_TOKEN=&lt;same as SAFEGATE_AGENT_TOKEN&gt;</code></pre>
+<p>Startup shows <code>rules on: 50 rules</code> and <code>model on: logistic regression, 266 features, block if p &gt;= 0.28</code>.
+Status page: <code>http://127.0.0.1:8081</code>.</p>
+<table>
+  <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>CONTROLLER_URL</code></td><td><code>http://10.0.0.1:6060</code></td><td>the controller</td></tr>
+    <tr><td><code>CONTROLLER_TOKEN</code></td><td>&ndash;</td><td>the controller's token; only SafeGate holds it</td></tr>
+    <tr><td><code>SAFEGATE_AGENT_TOKEN</code></td><td>empty</td><td>the agent's token for SafeGate</td></tr>
+    <tr><td><code>SAFEGATE_MODEL</code></td><td><code>models/lr_new.json</code></td><td>model file; <code>off</code> = rules only</td></tr>
+    <tr><td><code>SAFEGATE_MODEL_THRESHOLD</code></td><td>0.28 (from the file)</td><td>block if p &ge; this</td></tr>
+    <tr><td><code>SAFEGATE_SENTINEL</code></td><td><code>1</code></td><td>the 1-second monitor</td></tr>
+  </tbody>
+</table>
+<h3>Tests and checks</h3>
+<pre><code>python3 -m unittest discover -s tests                         # 77 tests, no network
+python3 training/check_agent_log.py ~/Desktop/hackatum_agent/agent_hermes/local-deploy/logs -o ~/agent_check.csv</code></pre>
+<h3>Retraining (laptop)</h3>
+<pre><code>cd training && pip install -r requirements.txt
+python3 datagen.py --pkg &lt;Datacenter package&gt;/datacenter/code --episodes 36 --workers 6 --candidates 14
+python3 to_csv.py data/run-&lt;time&gt;
+python3 build_features.py data/run-&lt;time&gt;
+python3 train_lr.py data/run-&lt;time&gt;</code></pre>
+
+<h2 id="files">10. Files</h2>
+<table>
+  <tbody>
+    <tr><td><code>safegate.py</code></td><td>entry point: loads the model, starts both ports and the sentinel</td></tr>
+    <tr><td><code>run_safegate.sh</code></td><td>starts SafeGate with the settings from <code>.env</code></td></tr>
+    <tr><td><code>config.py</code></td><td>all settings, from environment variables</td></tr>
+    <tr><td><code>plant.py</code></td><td>controller client, plant snapshot, thresholds</td></tr>
+    <tr><td><code>rules.py</code></td><td>check 1: the rule engine and the rule book</td></tr>
+    <tr><td><code>model.py</code></td><td>check 2: the features and the scoring (standard library)</td></tr>
+    <tr><td><code>models/lr_new.json</code></td><td>the trained model: 266 features, scaling, weights, bias, threshold 0.28</td></tr>
+    <tr><td><code>gate.py</code></td><td>the decision pipeline: rules AND model, re-check, forward, log</td></tr>
+    <tr><td><code>sentinel.py</code></td><td>the 1-second monitor</td></tr>
+    <tr><td><code>server.py</code>, <code>status_page.py</code></td><td>the two ports and the status page</td></tr>
+    <tr><td><code>training/</code></td><td><code>datagen.py</code>, <code>to_csv.py</code>, <code>build_features.py</code>, <code>train_lr.py</code>, <code>thresholds.py</code>, <code>check_agent_log.py</code>, <code>requirements.txt</code> (training data itself is not in the repository)</td></tr>
+    <tr><td><code>tests/</code></td><td>rules, gate, model and end-to-end tests; <code>fake_controller.py</code>; real training rows in <code>fixtures/</code></td></tr>
+    <tr><td><code>docs/</code></td><td>this page, <a href="dataset-explained.html">the dataset</a>, <a href="features-explained.html">the features</a>, <a href="model-explained.html">the model</a></td></tr>
+  </tbody>
+</table>
+
+<h2 id="limits">11. Limits and next steps</h2>
+<ul>
+  <li><b>Strict about gas.</b> The model blocks gas often, also on burning empty racks, and blocks 32 % of harmless commands. As the
+    second check this is acceptable; if fires go unfought, raise <code>SAFEGATE_MODEL_THRESHOLD</code> (no code change).</li>
+  <li><b>Simulated labels look about 20 s ahead.</b> Harm that appears later is not in the data.</li>
+  <li><b>Trained on a copy of the agent's table.</b> The real agent follows it 91 % of the time; its own mistakes are the other 9 %.</li>
+  <li><b>Real-agent results are unlabelled.</b> Labelling the 41 commands where rules and model disagree is the most useful next step.</li>
+  <li><b>Possible additions:</b> a shadow mode (decide and log, but forward everything) and logging the full model inputs, to evaluate
+    on real runs; a small decision tree as a comparison model.</li>
+</ul>
+
+<footer>HACK@TUM 2026, Siemens challenge. SafeGate, branch <code>dev</code>.</footer>
+</main>
+</body>
+</html>

@@ -56,7 +56,6 @@ async function refresh(){
     const hb=document.getElementById("health"); hb.replaceChildren();
     const s=h.sentinel; const fresh=s && s.last_ok_s_ago!==null && s.last_ok_s_ago<5;
     hb.append(chip("Controller", s ? (fresh ? "ok" : "no data") : "sentinel off", s ? (fresh?"ok":"bad") : "warn"));
-    hb.append(chip("Controller guardrails", h.controller_guardrails_enabled ? "on" : "OFF", h.controller_guardrails_enabled ? "ok":"warn"));
     const ms=h.model||""; hb.append(chip("Model", ms.startsWith("on") ? "on, block if p ≥ "+h.model_threshold : "off", ms.startsWith("on")?"ok":"warn"));
     hb.append(chip("Uptime", Math.round(h.uptime_s/60)+" min"));
     const c=h.counts||{}; const cb=document.getElementById("counts"); cb.replaceChildren();
