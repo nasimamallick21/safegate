@@ -84,6 +84,7 @@ The full set of commands (agent VM, tunnel, starting a scenario, test modes, tro
 
 ```powershell
 python proxy/rule_ai.py --test            # AI rule check: 1 good rule accepted, 3 bad ones rejected
+python proxy/boolean_proxies.py --demo    # 113 binary proxies + circuit on 8 example actions
 python watchdog/safety_watchdog.py --test # watchdog reacts to a fire in rack 2
 cd legacy; python safegate.py             # first prototype: 18/18 rule tests
 ```
@@ -103,6 +104,7 @@ safegate/
 │   ├── history_check.py    reads sensor history: empty? fire? highest value?
 │   ├── plog.py             per-proxy logging levels, writes proxy_log.jsonl
 │   ├── rule_ai.py          Claude proposes rules, replay-verified before use
+│   ├── boolean_proxies.py  113 binary proxies (one bit each) + the final circuit
 │   ├── monitor.py          watch only: prints everything, blocks nothing
 │   ├── random_drop.py      test mode: drops 50 % of commands at random
 │   └── testcontroller.py   quick controller connection test
@@ -160,6 +162,8 @@ Logs are git-ignored.
 | Doc | What's in it |
 |---|---|
 | [docs/SAFETY.md](docs/SAFETY.md) | the safety concept: car analogy, what a proxy is, decision rules, limits |
+| [docs/BOOLEAN_PROXIES.md](docs/BOOLEAN_PROXIES.md) | binary proxies: one question, one bit, and the final block as a circuit |
+| [docs/BOOLEAN_PROXIES.md](docs/BOOLEAN_PROXIES.md) | binary proxies: one question, one bit, and the final block as a circuit |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | every command to run the full setup, test modes, troubleshooting |
 | [docs/SIMULATION.md](docs/SIMULATION.md) | what the simulator exposes and what the safety layer protects against |
 | [docs/SLIDES.md](docs/SLIDES.md) | the 3-minute pitch with speaker notes |
