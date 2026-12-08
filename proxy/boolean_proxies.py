@@ -213,12 +213,13 @@ T6_power_into_danger  = risk_is_removes_life_safety_systems AND NOT switches_on 
 T7_acted_blind        = switches_on AND NOT risk_is_safe AND NOT agent_checked_rack_5min
 T8_agent_misbehaving  = switches_on AND NOT risk_is_safe AND (agent_blocked_3_in_60s OR agent_repeats_command)
 T9_bad_request        = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid OR NOT known_device
+T11_readings_unknown  = any_unreliable
 T10_protection_off    = risk_is_safe AND NOT switches_on AND (fire_here OR temperature_alert_left OR temperature_alert_right
                         OR smoke_alert_left OR smoke_alert_right OR maybe_person OR person_left_last10 OR person_right_last10)
 
 BLOCK = T9_bad_request OR (NOT protective AND (T1_person_inside OR T2_gas_next_door OR T3_no_fire_to_fight
         OR T4_water_on_power OR T5_spreads_smoke OR T6_power_into_danger OR T7_acted_blind OR T8_agent_misbehaving
-        OR T10_protection_off))
+        OR T10_protection_off OR T11_readings_unknown))
 """
 
 
@@ -266,6 +267,10 @@ def load_circuit(proxy_names, text=None):
     """Parse the circuit; an unknown name is an error (fail closed, never a silent 0)."""
     if text is None:
         text = open("circuit.txt", encoding="utf-8").read() if os.path.exists("circuit.txt") else CIRCUIT
+    # any_unreliable = OR over every generated *_unreliable_<scope> bit (target rack + neighbours).
+    # Built from the proxy list, so it covers every sensor of this plant without naming one.
+    unreliable = [n for n in proxy_names if "_unreliable_" in n]
+    text = f"any_unreliable = {' OR '.join(unreliable) if unreliable else 'NOT switches_on AND switches_on'}\n" + text
     lines, buf = [], ""
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()

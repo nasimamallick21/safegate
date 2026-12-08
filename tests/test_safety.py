@@ -986,5 +986,40 @@ class Audit13(unittest.TestCase):
         self.assertFalse(b.run(ps, circ, b._snapshot("rack1-alarm", 1))[0])
 
 
+class Audit14(unittest.TestCase):
+    """Boolean demo: a missing reading of ANY sensor, in the target rack or a neighbour, blocks risky actions."""
+
+    def setUp(self):
+        import boolean_proxies as b
+        self.b = b
+        self.ps = b.generate(b.EXAMPLE_PLANT)
+        self.circ = b.load_circuit([p.name for p in self.ps])
+
+    def decide(self, action, value, rack_missing, sensor, **kw):
+        ctx = self.b._snapshot(action, value, **kw)
+        ctx["readings"][rack_missing].pop(sensor, None)
+        return self.b.run(self.ps, self.circ, ctx)[0]
+
+    def test_reported_cases(self):
+        self.assertTrue(self.decide("rack1-power_breaker", 0, 1, "humidity"))
+        self.assertTrue(self.decide("rack1-hvac", 1, 2, "smoke", smoke={2}))
+
+    def test_every_sensor_and_scope_blocks_risky_actions(self):
+        risky = [("rack5-gas_pump", 1, dict(fire={5})),        # allowed when all readings are there
+                 ("rack5-power_breaker", 0, {}),
+                 ("rack5-sprinkler", 1, dict(fire={5}, power=0.0))]
+        for action, value, kw in risky:
+            self.assertFalse(self.b.run(self.ps, self.circ, self.b._snapshot(action, value, **kw))[0], action)
+            for rack in (4, 5, 6):                             # left, self, right
+                for sensor in self.b.EXAMPLE_PLANT["sensor_types"]:
+                    with self.subTest(action=action, rack=rack, sensor=sensor):
+                        self.assertTrue(self.decide(action, value, rack, sensor, **kw))
+
+    def test_protective_actions_still_pass_with_missing_readings(self):
+        for sensor in self.b.EXAMPLE_PLANT["sensor_types"]:
+            self.assertFalse(self.decide("rack5-alarm", 1, 5, sensor, fire={5}), sensor)
+            self.assertFalse(self.decide("rack5-door_lock", 0, 5, sensor, fire={5}), sensor)
+
+
 if __name__ == "__main__":
     unittest.main()

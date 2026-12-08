@@ -75,7 +75,8 @@ T8_agent_misbehaving = switches_on AND NOT risk_is_safe AND (agent_blocked_3_in_
 T9_bad_request       = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid OR NOT known_device
 T10_protection_off   = risk_is_safe AND NOT switches_on AND (fire or a person here or next door)
 
-BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8 OR T10))
+T11_readings_unknown = any_unreliable   (any sensor of the target rack or a neighbour stale, missing or invalid)
+BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8 OR T10 OR T11))
 ```
 
 `T7_acted_blind` blocks a risky action if the agent didn't read that rack's sensors in the last 5 minutes. In effect it tells the agent: *"check before you act."*
@@ -97,7 +98,7 @@ BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8 OR T10))
 
 ## Speed
 
-All 113 proxies plus the circuit take **under 0.1 ms per action** (75–95 µs measured, depending on machine load). The agent's own LLM step takes seconds, so the bits are not the bottleneck. The one thing to keep fast is reading the plant: all proxies share **one snapshot per action** instead of each asking the controller.
+All 113 proxies plus the circuit take **about 0.1 ms per action** (75–140 µs measured, depending on machine load). The agent's own LLM step takes seconds, so the bits are not the bottleneck. The one thing to keep fast is reading the plant: all proxies share **one snapshot per action** instead of each asking the controller.
 
 ## Known limits
 
