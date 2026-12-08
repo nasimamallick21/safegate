@@ -15,18 +15,49 @@ stop = threading.Event()
 # Listen address. 0.0.0.0 = every network interface (needed when SafeGate runs on another
 # machine). On a shared network, set TUNNEL_BIND to this machine's own IP on the right network.
 BIND = os.environ.get("TUNNEL_BIND", "0.0.0.0")
-DEBUG = os.environ.get("TUNNEL_DEBUG") == "1"     # 1 = print full traffic (tokens still hidden)
+DEBUG = os.environ.get("TUNNEL_DEBUG") == "1"     # 1 = print every line (credentials still hidden)
 
 
-def show(data):
-    """What to print for relayed bytes: never credentials; the full text only in debug mode."""
-    text = data.decode("utf-8", errors="replace")
-    text = re.sub(r"(?im)^(authorization|cookie|x-api-key|proxy-authorization):[^\r\n]*$", r"\1: <hidden>", text)
-    text = re.sub(r'(?i)("(?:token|api_key|password)"\s*:\s*)"[^"]*"', r'\1"<hidden>"', text)
-    if DEBUG:
-        return text
-    first = text.split("\r\n", 1)[0].split("\n", 1)[0]
-    return f"{first[:120]}  ({len(data)} bytes)\n"
+SECRET_HEADER = re.compile(r"^\s*(authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:", re.I)
+SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"
+                          r'|("(?:token|access_token|api_key|password|secret)"\s*:\s*)"[^"]*"')
+START_LINE = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /\S* HTTP/1\.[01]$|^HTTP/1\.[01] \d{3}\b")
+MAX_PENDING = 1 << 16          # a "line" longer than this is dropped, never printed
+
+
+def redact(line):
+    """One complete line with every credential replaced by <hidden>."""
+    m = SECRET_HEADER.match(line)
+    if m:
+        return f"{m.group(1)}: <hidden>"
+    return SECRET_VALUE.sub(lambda v: f"{v.group(1)} <hidden>" if v.group(1) else f'{v.group(2)}"<hidden>"', line)
+
+
+class LineLog:
+    """Turns relayed bytes into printable lines for ONE direction of ONE connection.
+
+    TCP can cut a header anywhere, even inside a token, so only COMPLETE lines are ever
+    looked at: the unfinished end of a chunk waits for the next one. Each complete line is
+    redacted. Default mode prints only HTTP request/status lines; TUNNEL_DEBUG=1 prints all."""
+
+    def __init__(self):
+        self.pending = ""
+
+    def feed(self, data):
+        self.pending += data.decode("utf-8", errors="replace")
+        *lines, self.pending = re.split(r"\r?\n", self.pending)
+        if len(self.pending) > MAX_PENDING:
+            self.pending = ""
+        out = []
+        for line in lines:
+            line = redact(line)
+            if DEBUG:
+                out.append(line)
+            else:
+                m = START_LINE.search(line)
+                if m:
+                    out.append(m.group(0))
+        return out
 
 def shutdown_handler(sig, frame):
     print("\n[!] Shutting down proxy...")
@@ -36,15 +67,18 @@ signal.signal(signal.SIGINT, shutdown_handler)
 signal.signal(signal.SIGTERM, shutdown_handler)
 
 def relay(src, dst, label, disconnected):
+    lines = LineLog()
     try:
         while not stop.is_set():
             data = src.recv(65536)
             if not data:
                 break
 
-            print(f"\n========== {label} ==========")
-            print(show(data), end="")
-            sys.stdout.flush()
+            shown = lines.feed(data)
+            if shown:
+                print(f"\n========== {label} ==========")
+                print("\n".join(shown))
+                sys.stdout.flush()
 
             dst.sendall(data)
 

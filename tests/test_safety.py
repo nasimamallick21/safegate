@@ -387,5 +387,65 @@ class TunnelPeers(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+class TunnelRedaction(unittest.TestCase):
+    """Audit 4: no credential may reach the tunnel's output, however TCP splits the bytes."""
+    TOKEN = "SECRET-TOKEN-123"
+    REQUEST = ("POST /actuator/rack3-gas_pump/command HTTP/1.1\r\n"
+               "Host: x\r\nAuthorization: Bearer SECRET-TOKEN-123\r\n"
+               "Cookie: session=SECRET-TOKEN-123\r\nContent-Type: application/json\r\n\r\n"
+               '{"value": 1, "token": "SECRET-TOKEN-123"}\n').encode()
+
+    def tunnel(self, path, debug):
+        ns = {}
+        with open(os.path.join(os.path.dirname(__file__), "..", path), encoding="utf-8") as f:
+            src = f.read()
+        if src.startswith("#!"):                                  # the bash file wraps the same Python
+            src = src.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+        env = {"PROXY_IP": "10.0.0.2"}
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            exec(src.split("server = socket.socket()")[0], ns)
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k) if v is None else os.environ.__setitem__(k, v)
+        ns["DEBUG"] = debug
+        return ns
+
+    def output(self, chunks, debug, path="tunnel/tunnel_5000.py"):
+        log = self.tunnel(path, debug)["LineLog"]()
+        return "\n".join(line for c in chunks for line in log.feed(c))
+
+    def splits(self):
+        r = self.REQUEST
+        cut = r.index(b"TOKEN")                                   # inside the token itself
+        hdr = r.index(b"Authorization")
+        end = r.index(b"\r\n", hdr) + 2
+        return {"one chunk": [r],
+                "header in its own chunk": [r[:hdr], r[hdr:end], r[end:]],
+                "token cut in half": [r[:cut], r[cut:]],
+                "byte by byte": [r[i:i + 1] for i in range(len(r))]}
+
+    def test_no_token_in_any_mode_or_split(self):
+        for path in ("tunnel/tunnel_5000.py", "tunnel/double_tunnel_5000.bash"):
+            for debug in (False, True):
+                for name, chunks in self.splits().items():
+                    out = self.output(chunks, debug, path)
+                    self.assertNotIn(self.TOKEN, out, (path, debug, name))
+                    self.assertNotIn("SECRET", out, (path, debug, name))
+
+    def test_default_mode_prints_only_the_request_line(self):
+        for name, chunks in self.splits().items():
+            self.assertEqual(self.output(chunks, False),
+                             "POST /actuator/rack3-gas_pump/command HTTP/1.1", name)
+
+    def test_debug_mode_shows_headers_hidden(self):
+        out = self.output([self.REQUEST], True)
+        self.assertIn("Authorization: <hidden>", out)
+        self.assertIn("Cookie: <hidden>", out)
+        self.assertIn('"token": "<hidden>"', out)
+        self.assertIn("Content-Type: application/json", out)
+
+
 if __name__ == "__main__":
     unittest.main()
