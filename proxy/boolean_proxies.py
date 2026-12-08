@@ -62,8 +62,10 @@ def _reading(ctx, scope, sensor):
     if not _exists(ctx, rack):
         return None, "none"                          # past the edge of the row: nothing there
     v, st = ctx["readings"].get(rack, {}).get(sensor, (None, "missing"))   # a real rack: missing = unknown
+    if st in (None, "none"):
+        st = "missing"                  # "none" means "no rack there"; in a real rack it is never safe
     if not _finite(v):
-        return None, "invalid" if st == "good" else (st or "missing")
+        return None, "invalid" if st == "good" else st
     return v, st
 
 

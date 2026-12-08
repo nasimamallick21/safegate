@@ -1021,5 +1021,22 @@ class Audit14(unittest.TestCase):
             self.assertFalse(self.decide("rack5-door_lock", 0, 5, sensor, fire={5}), sensor)
 
 
+class Audit15(unittest.TestCase):
+    """Boolean demo: an explicit (None, "none") or (value, "none") in a REAL rack is unreliable."""
+
+    def test_explicit_none_sentinel_blocks(self):
+        import boolean_proxies as b
+        ps = b.generate(b.EXAMPLE_PLANT)
+        circ = b.load_circuit([p.name for p in ps])
+        for sentinel in ((None, "none"), (0.0, "none"), (None, None), (0.0, None)):
+            ctx = b._snapshot("rack5-gas_pump", 1, fire={5})
+            ctx["readings"][5]["proximity"] = sentinel
+            self.assertTrue(b.run(ps, circ, ctx)[0], ("gas", sentinel))
+            ctx = b._snapshot("rack5-power_breaker", 0)
+            ctx["readings"][5]["humidity"] = sentinel
+            self.assertTrue(b.run(ps, circ, ctx)[0], ("power", sentinel))
+        self.assertFalse(b.run(ps, circ, b._snapshot("rack10-gas_pump", 1, fire={10}))[0])   # edge still fine
+
+
 if __name__ == "__main__":
     unittest.main()
