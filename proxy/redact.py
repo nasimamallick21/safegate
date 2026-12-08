@@ -27,5 +27,8 @@ def line(text):
 
 
 def text(value):
-    """A whole message (any number of lines, CRLF or LF)."""
-    return "\n".join(line(x) for x in re.split(r"\r?\n", str(value)))
+    """A whole message (any number of lines, CRLF or LF). A JSON key and its value may sit on
+    different lines, so values are hidden on the whole text first, then line by line."""
+    whole = SECRET_VALUE.sub(lambda v: f"{v.group(1)} <hidden>" if v.group(1) else f'{v.group(2)}"<hidden>"',
+                             str(value))
+    return "\n".join(line(x) for x in re.split(r"\r?\n", whole))

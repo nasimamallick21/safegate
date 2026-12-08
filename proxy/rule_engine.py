@@ -195,8 +195,11 @@ def decide(name, value, view, rule_set, risks):
                            if p is not None else f"safety floor: rack{rack} power unknown")
 
     when = "on" if on else "off"
-    rule = next((r for r in rule_set.get("rules", [])
-                 if r.get("actuator_type") == kind and r.get("when") == when), None)
+    matching = [r for r in rule_set.get("rules", [])
+                if isinstance(r, dict) and r.get("actuator_type") == kind and r.get("when") == when]
+    if len(matching) > 1:                                    # ambiguous: never pick one silently
+        return False, f"{len(matching)} rules for {kind} {when}: ambiguous, blocked"
+    rule = matching[0] if matching else None
     if rule is None:
         if not on and risk in OFF_IS_SAFE:
             return True, "switching off makes it safer, no rule needed"
@@ -231,7 +234,7 @@ def _bad_condition(c, sensors):
 def validate(rule_set, risks, sensors=None):
     """Format check. Returns (good_rules, problems).
     sensors: the plant's sensor types; a max_below on any other sensor is rejected."""
-    good, problems = [], []
+    good, problems, dropped = [], [], set()
     rules = rule_set.get("rules") if isinstance(rule_set, dict) else None
     if not isinstance(rules, list):
         return [], ["rule set must be an object with a 'rules' list"]
@@ -253,5 +256,13 @@ def validate(rule_set, risks, sensors=None):
         bad = next((why for why in (_bad_condition(c, sensors) for c in req) if why), None)
         if bad:
             problems.append(f"{kind} {r.get('when')}: {bad}"); continue
+        key = (kind, r.get("when"))
+        if any((g["actuator_type"], g["when"]) == key for g in good):
+            problems.append(f"{kind} {r.get('when')}: more than one rule, all but the first ignored "
+                            f"-> ambiguous, the whole pair is dropped")
+            good = [g for g in good if (g["actuator_type"], g["when"]) != key]
+            dropped.add(key); continue
+        if key in dropped:
+            continue
         good.append(r)
     return good, problems

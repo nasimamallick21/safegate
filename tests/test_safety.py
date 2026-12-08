@@ -4,6 +4,8 @@ Regression tests for the safety logic. Standard library only:
     python -m unittest discover tests
 """
 import json
+import io
+import contextlib
 import os
 import queue
 import sys
@@ -706,6 +708,106 @@ class Audit9(unittest.TestCase):
         out = buf.getvalue()
         self.assertNotIn("telemetry incomplete", out)
         self.assertIn("harm score", out)
+
+
+class Audit10(unittest.TestCase):
+    def test_cmd_changes_compares_with_the_requested_value(self):
+        import model_proxy
+        raw = model_proxy.live_raw(ModelMissingTelemetry.Ctrl(), 3, "hvac", 1)   # state 0 -> asked 1
+        self.assertEqual(raw["cmd_changes"], 1.0)
+        raw = model_proxy.live_raw(ModelMissingTelemetry.Ctrl(), 3, "hvac", 0)   # state 0 -> asked 0
+        self.assertEqual(raw["cmd_changes"], 0.0)
+
+    def test_missing_commanded_value_is_incomplete(self):
+        import model_proxy
+
+        class NoCmd(ModelMissingTelemetry.Ctrl):
+            def get(self, path, **kw):
+                d = super().get(path)
+                d["details"]["rack3-hvac"] = {"faulted": False}
+                return d
+        ok, why = model_proxy.check(NoCmd(), "rack3-hvac", 1)
+        self.assertFalse(ok, why)
+
+    def test_duplicate_rules_are_rejected_and_never_picked(self):
+        dup = {"rules": [{"actuator_type": "hvac", "when": "on", "require": []},
+                         {"actuator_type": "hvac", "when": "on",
+                          "require": [{"check": "no_fire", "scope": "neighbours"}]}]}
+        good, problems = engine.validate(dup, RISKS, SENSORS)
+        self.assertEqual(good, [])
+        self.assertTrue(problems)
+        data = plant(r3=calm(3, temperature=250.0))
+        self.assertFalse(engine.decide("rack3-hvac", 1, View(data), dup, RISKS)[0])
+
+    def test_multiline_json_credential_hidden(self):
+        import redact
+        msg = 'POST /x HTTP/1.1\r\n\r\n{\n  "refresh_token":\n    "SECRET",\n  "user": "ok"\n}'
+        self.assertNotIn("SECRET", redact.text(msg))
+        self.assertIn('"user": "ok"', redact.text(msg))
+        for path in ("tunnel/tunnel_5000.py", "tunnel/double_tunnel_5000.bash"):
+            for debug in (False, True):
+                out = TunnelRedaction().output([msg.encode()], debug, path)
+                self.assertNotIn("SECRET", out, (path, debug))
+
+    def proxy_run(self, fail_where):
+        """Run proxy.main() for one command with a fake agent; return what the agent received."""
+        import proxy
+        sent = []
+
+        class Agent:
+            n = 0
+
+            def receive_action(self):
+                Agent.n += 1
+                if Agent.n > 1:
+                    raise SystemExit
+                return connection.HttpMessage.request("POST", "/actuator/rack3-hvac/command",
+                                                      {}, b'{"value": 1}')
+
+            def send_result(self, m):
+                sent.append(m)
+
+        class Link:
+            sendall_started = False
+
+        class Ctrl:
+            auth, link = "", Link()
+
+            def send_action(self, a):
+                if fail_where == "before send":
+                    raise RuntimeError("before any byte left")
+                self.link.sendall_started = True
+                raise RuntimeError("after sending")
+        saved = (proxy.agent, proxy.controller, proxy.check_action, proxy.MODEL_ON, proxy.log_traffic)
+        proxy.agent, proxy.controller = Agent(), Ctrl()
+        proxy.log_traffic = lambda *a: None
+        proxy.MODEL_ON = False
+        proxy.check_action = (lambda *a: (_ for _ in ()).throw(RuntimeError("rule file broken"))) \
+            if fail_where == "rules" else (lambda *a: (True, "ok"))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    proxy.main()
+                except SystemExit:
+                    pass
+        finally:
+            proxy.agent, proxy.controller, proxy.check_action, proxy.MODEL_ON, proxy.log_traffic = saved
+        self.assertEqual(len(sent), 1, fail_where)
+        return sent[0]
+
+    def test_agent_gets_an_answer_when_rules_break(self):
+        answer = self.proxy_run("rules")
+        self.assertEqual(answer.status, 500)
+        self.assertEqual(answer.json()["outcome"], "not_sent")
+
+    def test_failure_before_sending_is_not_called_unknown(self):
+        answer = self.proxy_run("before send")
+        self.assertEqual(answer.json()["outcome"], "not_sent")
+
+    def test_failure_after_sending_is_unknown(self):
+        answer = self.proxy_run("after send")
+        self.assertEqual(answer.status, 504)
+        self.assertEqual(answer.json()["outcome"], "unknown")
 
 
 if __name__ == "__main__":

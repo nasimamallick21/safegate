@@ -173,8 +173,12 @@ def handle(action):
         else:
             print(f"WOULD BE BLOCKED (watch mode, sent anyway): {action.actuator} = {action.value}  ({reason.lower()})")
 
-    action.safegate_forwarded = True
+    action.safegate_sending = True                     # from here on, bytes may reach the controller
+    link = getattr(controller, "link", None)
+    if link is not None:
+        link.sendall_started = False
     result = controller.send_action(action)            # ask the controller
+    action.safegate_forwarded = True
     raw("from controller", result)
     gate.response(describe_answer(action, result), kind)
     action.safegate_answered = True
@@ -196,7 +200,10 @@ def main():
         try:
             handle(action)
         except Exception as e:                         # one bad message must never stop SafeGate
-            forwarded = getattr(action, "safegate_forwarded", False)
+            # forwarded = it may have reached the controller: answered, or bytes started to leave
+            forwarded = getattr(action, "safegate_forwarded", False) or (
+                getattr(action, "safegate_sending", False)
+                and getattr(getattr(controller, "link", None), "sendall_started", True))
             print(f"[proxy] error handling request ({type(e).__name__}: {e})"
                   + (" - it had already been sent to the controller" if forwarded else " - not sent to the controller"))
             if not getattr(action, "safegate_answered", False):          # the agent must never wait forever

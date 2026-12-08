@@ -187,8 +187,8 @@ def live_raw(controller, rack, act, val, num_racks=None):
                 raw[f"{s}_{p}_{sensor}"] = readings.get(name)
                 q = quality.get(name, {})
                 status = q.get("status") if isinstance(q, dict) else q
-                val = readings.get(name)
-                if not _finite(val) or status != "good":                 # absent quality = unknown
+                reading = readings.get(name)
+                if not _finite(reading) or status != "good":             # absent quality = unknown
                     raise IncompleteTelemetry(f"{name} missing or not good ({status})")
                 raw[f"{s}_{p}_{sensor}_q"] = "good"
             try:
@@ -208,12 +208,15 @@ def live_raw(controller, rack, act, val, num_racks=None):
                 raise IncompleteTelemetry(f"rack{r}-{a} state missing")
             if not isinstance(st, dict) or not isinstance(st.get("faulted"), bool):
                 raise IncompleteTelemetry(f"rack{r}-{a} fault state missing")
-            if isinstance(st, dict):
-                raw[f"{s}_{a}_fault"] = int(st["faulted"])                 # as in the training data
-                st = st.get("commanded", st.get("value", st.get("effective")))
-            raw[f"{s}_{a}_cmd"] = st
+            raw[f"{s}_{a}_fault"] = int(st["faulted"])                     # as in the training data
+            cmd = st.get("commanded", st.get("value", st.get("effective")))
+            if not _finite(cmd):
+                raise IncompleteTelemetry(f"rack{r}-{a} commanded state missing")
+            raw[f"{s}_{a}_cmd"] = cmd
     cur = raw.get(f"t_{act}_cmd")
-    raw["cmd_changes"] = 1.0 if cur is None else float(_num(cur) != val)
+    if cur is None:
+        raise IncompleteTelemetry(f"rack{rack}-{act} state missing")
+    raw["cmd_changes"] = float(cur != val)
     return raw
 
 

@@ -25,6 +25,7 @@ SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"
 START_LINE = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /\S* HTTP/1\.[01]$|^HTTP/1\.[01] \d{3}\b")
 QUERY_VALUE = re.compile(r"([?&][^=&#\s]*=)[^&#\s]*")        # ?key=VALUE&key2=VALUE in any URL
 FORM_LINE = re.compile(r"^[^=&\s]+=[^&\s]*(?:&[^=&\s]+=[^&\s]*)*$")   # a form-encoded body line
+KEY_AT_END = re.compile(r'"[^"]*(?:token|secret|password|passwd|api_?key|auth|credential|session)[^"]*"\s*:\s*$', re.I)
 MAX_PENDING = 1 << 16          # a "line" longer than this is dropped, never printed
 
 
@@ -48,6 +49,7 @@ class LineLog:
 
     def __init__(self):
         self.pending = ""
+        self.hide_next = False       # the previous line ended with a credential key: hide this value
 
     def feed(self, data):
         self.pending += data.decode("utf-8", errors="replace")
@@ -56,6 +58,11 @@ class LineLog:
             self.pending = ""
         out = []
         for line in lines:
+            if self.hide_next and line.strip():
+                line = re.sub(r'^(\s*)"[^"]*"', r'\1"<hidden>"', line)
+                self.hide_next = False
+            if KEY_AT_END.search(line):
+                self.hide_next = True
             line = redact(line)
             if DEBUG:
                 out.append(line)
