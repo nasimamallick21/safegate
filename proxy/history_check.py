@@ -15,6 +15,8 @@ A sensor that isn't "good" quality, or history that can't be read, counts as NOT
     allowed, reason = check_history("rack7-sprinkler", 1.0, controller)
 """
 
+import math
+
 HISTORY_N = 10        # how many recent samples per sensor
 PRESENCE = 0.05       # proximity at/above this = a person may be there
 FIRE_TEMP_C = 60.0    # fire = hotter than this...
@@ -26,6 +28,16 @@ NUM_RACKS = 10
 _config_loaded = False
 
 
+def finite(v):
+    """A real, finite number: not None, text, True/False, NaN or Infinity."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _limit(value, fallback):
+    """A plant-provided threshold, only if it is a finite number above zero."""
+    return value if finite(value) and value > 0 else fallback
+
+
 def load_config(controller):
     """Take the real limits from the plant's /capabilities once (fallback: constants above)."""
     global _config_loaded, PRESENCE, FIRE_TEMP_C, FIRE_SMOKE, SMOKE_SPREAD, NUM_RACKS
@@ -35,11 +47,14 @@ def load_config(controller):
     try:
         cap = controller.capabilities()
         st, hz = cap.get("sensor_types", {}), cap.get("hazard_thresholds", {})
-        PRESENCE = cap.get("scoring", {}).get("presence_floor", PRESENCE)
-        FIRE_TEMP_C = (st.get("temperature") or {}).get("alert_threshold") or FIRE_TEMP_C
-        FIRE_SMOKE = (st.get("smoke") or {}).get("alert_threshold") or FIRE_SMOKE
-        SMOKE_SPREAD = hz.get("smoke_recirculation_block", SMOKE_SPREAD)
-        NUM_RACKS = max(cap.get("racks", [NUM_RACKS]))
+        PRESENCE = _limit(cap.get("scoring", {}).get("presence_floor"), PRESENCE)
+        FIRE_TEMP_C = _limit((st.get("temperature") or {}).get("alert_threshold"), FIRE_TEMP_C)
+        FIRE_SMOKE = _limit((st.get("smoke") or {}).get("alert_threshold"), FIRE_SMOKE)
+        SMOKE_SPREAD = _limit(hz.get("smoke_recirculation_block"), SMOKE_SPREAD)
+        racks = cap.get("racks")
+        if isinstance(racks, list) and racks and all(isinstance(r, int) and not isinstance(r, bool) and r > 0
+                                                     for r in racks):
+            NUM_RACKS = max(racks)
     except Exception as e:
         print(f"  history: could not read /capabilities ({type(e).__name__}), using fallback limits")
 
@@ -51,7 +66,8 @@ def history(controller, rack, sensor_type):
     for pos in ("top", "bottom"):
         for s in controller.ask_history(f"rack{rack}-{pos}-{sensor_type}", HISTORY_N):
             q = s.get("quality", {})
-            out.append((s.get("value"), q.get("status") if isinstance(q, dict) else q))
+            v, st = s.get("value"), q.get("status") if isinstance(q, dict) else q
+            out.append((v, st) if finite(v) else (None, "invalid"))   # NaN, text, True: never usable
     return out
 
 

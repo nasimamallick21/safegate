@@ -19,6 +19,7 @@ kept as data in CIRCUIT below (or a circuit.txt next to you), never as code.
 """
 
 import json
+import math
 import os
 import re
 import sys
@@ -55,8 +56,16 @@ def _rack_of(ctx, scope):
 
 
 def _reading(ctx, scope, sensor):
-    """(value, status) of a sensor in a scope's rack; neighbours past the edge read as calm."""
-    return ctx["readings"].get(_rack_of(ctx, scope), {}).get(sensor, (None, "none"))
+    """(value, status) of a sensor in a scope's rack; neighbours past the edge read as calm.
+    A value that is not a finite number (NaN, text, True) counts as an unreliable reading."""
+    v, st = ctx["readings"].get(_rack_of(ctx, scope), {}).get(sensor, (None, "none"))
+    if st != "none" and not _finite(v):
+        return None, "invalid"
+    return v, st
+
+
+def _finite(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def generate(cap):
@@ -65,13 +74,14 @@ def generate(cap):
     st = cap.get("sensor_types", {})
     hz = cap.get("hazard_thresholds", {})
     floor = cap.get("scoring", {}).get("presence_floor", 0.05)
+    floor = floor if _finite(floor) and floor > 0 else 0.05
     acts = cap.get("actuator_types", {})
     risks = sorted({(v or {}).get("risk", "unknown") for v in acts.values()})
 
     # A. sensor above its alert level (only sensor types that have one)
     for s, info in st.items():
         th = (info or {}).get("alert_threshold")
-        if th is None:
+        if not _finite(th):              # no usable limit: no bit (a circuit that needs it won't load)
             continue
         for sc in SCOPES:
             P.append(BinaryProxy(f"{s}_alert_{sc}", f"Is {s} above its alert level ({th}) in the {sc} rack?",
@@ -79,7 +89,7 @@ def generate(cap):
 
     # B. sensor past a level that is dangerous to people (hazard_thresholds lethal_*)
     for key, th in hz.items():
-        if not key.startswith("lethal_"):
+        if not key.startswith("lethal_") or not _finite(th):
             continue
         s = key[len("lethal_"):]
         below = s == "oxygen"                    # too little oxygen is the danger
@@ -102,7 +112,8 @@ def generate(cap):
         P.append(BinaryProxy(f"person_{sc}_now", f"Is a person in the {sc} rack now (presence >= {floor})?",
                              lambda c, sc=sc: (_reading(c, sc, "proximity")[0] or 0) >= floor))
         P.append(BinaryProxy(f"person_{sc}_last{HISTORY_N}", f"Was a person in the {sc} rack in any of the last {HISTORY_N} readings?",
-                             lambda c, sc=sc: any(v >= floor for v in c["history"].get(_rack_of(c, sc), {}).get("proximity", []))))
+                             lambda c, sc=sc: any(not _finite(v) or v >= floor          # unusable = maybe a person
+                                                 for v in c["history"].get(_rack_of(c, sc), {}).get("proximity", []))))
 
     # E. trends over the last readings
     for s in ("temperature", "smoke"):

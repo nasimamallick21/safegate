@@ -900,5 +900,58 @@ class Audit11(unittest.TestCase):
         self.assertNotIn("SECRET", out)
 
 
+class Audit12(unittest.TestCase):
+    """Non-finite or non-numeric sensor values must never look safe."""
+    BAD = (float("nan"), float("inf"), float("-inf"), "x", True, False)
+
+    def test_bad_fire_and_humidity_history_never_allows_power_back(self):
+        for bad in self.BAD:
+            data = plant()
+            data[(3, "temperature")] = [(bad, "good")] * N
+            data[(3, "smoke")] = [(bad, "good")] * N
+            data[(3, "humidity")] = [(bad, "good")] * N
+            self.assertIsNot(hc.fire(FakeController(data), 3), False, bad)
+            self.assertIsNone(hc.highest(FakeController(data), 3, "humidity"), bad)
+            ok, why = engine.decide("rack3-power_breaker", 0, View(data), DEFAULTS, RISKS)
+            self.assertFalse(ok, (bad, why))
+
+    def test_bad_presence_history_is_never_empty(self):
+        for bad in self.BAD:
+            data = plant()
+            data[(3, "proximity")] = [(bad, "good")] * N
+            ok, why = hc.empty(FakeController(data), 3)
+            self.assertFalse(ok, (bad, why))
+            self.assertFalse(engine.decide("rack3-gas_pump", 1, View(plant(r3=calm(3, temperature=250.0))
+                                           | {(3, "proximity"): [(bad, "good")] * N}), DEFAULTS, RISKS)[0], bad)
+
+    def test_verifier_snapshot_treats_bad_values_as_unknown(self):
+        import rule_ai
+        lim = rule_ai.limits_of(EXAMPLE_PLANT)
+        for bad in self.BAD:
+            snap = {3: {"proximity": (bad, "good"), "temperature": (bad, "good"), "smoke": (bad, "good"),
+                        "humidity": (bad, "good")}}
+            v = rule_ai.SnapshotView(snap, lim, 10)
+            self.assertFalse(v.empty(3)[0], bad)
+            self.assertIsNone(v.fire(3), bad)
+            self.assertIsNone(v.highest(3, "humidity"), bad)
+
+    def test_bad_plant_thresholds_fall_back(self):
+        import rule_ai
+        cap = {"scoring": {"presence_floor": float("nan")},
+               "sensor_types": {"temperature": {"alert_threshold": float("inf")}, "smoke": {"alert_threshold": "x"}}}
+        self.assertEqual(rule_ai.limits_of(cap), {"presence": 0.05, "fire_temp": 60.0, "fire_smoke": 20.0})
+
+    def test_boolean_demo_never_allows_gas_with_bad_presence(self):
+        import boolean_proxies as b
+        ps = b.generate(b.EXAMPLE_PLANT)
+        circ = b.load_circuit([p.name for p in ps])
+        for bad in self.BAD:
+            ctx = b._snapshot("rack3-gas_pump", 1, fire={3}, person={3})
+            ctx["readings"][3]["proximity"] = (bad, "good")
+            ctx["history"][3]["proximity"] = [bad] * b.HISTORY_N
+            block, _bits, _v = b.run(ps, circ, ctx)
+            self.assertTrue(block, bad)
+
+
 if __name__ == "__main__":
     unittest.main()

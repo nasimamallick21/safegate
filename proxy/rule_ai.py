@@ -27,6 +27,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import history_check as hc
 import rule_engine as engine
 
 MODEL = "claude-sonnet-5-5"
@@ -105,7 +106,8 @@ class SnapshotView:
         self.snap, self.lim, self.num_racks = snap, limits, num_racks
 
     def _get(self, rack, t):
-        return self.snap.get(rack, {}).get(t, (None, "missing"))
+        v, st = self.snap.get(rack, {}).get(t, (None, "missing"))
+        return (v, st) if hc.finite(v) else (None, "invalid" if st == "good" else st)
 
     def empty(self, rack):
         v, st = self._get(rack, "proximity")
@@ -132,9 +134,9 @@ class SnapshotView:
 
 def limits_of(cap):
     st = cap.get("sensor_types", {})
-    return {"presence": cap.get("scoring", {}).get("presence_floor", 0.05),
-            "fire_temp": (st.get("temperature") or {}).get("alert_threshold") or 60.0,
-            "fire_smoke": (st.get("smoke") or {}).get("alert_threshold") or 20.0}
+    return {"presence": hc._limit(cap.get("scoring", {}).get("presence_floor"), 0.05),
+            "fire_temp": hc._limit((st.get("temperature") or {}).get("alert_threshold"), 60.0),
+            "fire_smoke": hc._limit((st.get("smoke") or {}).get("alert_threshold"), 20.0)}
 
 
 def critical_cases(num_racks):
