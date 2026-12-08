@@ -834,8 +834,14 @@ class Audit11(unittest.TestCase):
 
     def test_live_tunnel_over_real_sockets(self):
         import re
+        import errno
         PERMISSION = re.compile(r"PermissionError|Operation not permitted|Permission denied|EACCES|EPERM"
                                 r"|WinError 10013", re.I)
+
+        def denied(e):
+            """True only for a real permission error, not for 'connection refused' and the like."""
+            return (isinstance(e, PermissionError) or e.errno in (errno.EACCES, errno.EPERM)
+                    or getattr(e, "winerror", None) == 10013)
         """Start the real tunnel, connect an outsider, the agent and SafeGate over TCP."""
         import socket
         import subprocess
@@ -862,9 +868,11 @@ class Audit11(unittest.TestCase):
                     s = socket.socket()
                     try:
                         s.bind((src, 0)); s.connect(("127.0.0.1", 5000)); return s
-                    except OSError:
+                    except OSError as e:
                         s.close()                               # never leave a failed socket open
-                        time.sleep(0.1)
+                        if denied(e):                           # this environment forbids the connection
+                            self.skipTest(f"connecting to the tunnel is not permitted here ({e})")
+                        time.sleep(0.1)                         # not listening yet: try again
                 self.fail("tunnel is running but did not accept a connection on 127.0.0.1:5000")
             outsider = connect("127.0.0.3"); outsider.settimeout(2)
             self.assertEqual(outsider.recv(10), b"")            # refused: closed by the tunnel
