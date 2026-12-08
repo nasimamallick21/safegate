@@ -846,12 +846,15 @@ class Audit11(unittest.TestCase):
         import socket
         import subprocess
         import time
-        try:
-            for addr in (("127.0.0.2", 0), ("127.0.0.1", 5000)):
-                with socket.socket() as probe:
+        for addr in (("127.0.0.2", 0), ("127.0.0.1", 5000)):
+            with socket.socket() as probe:
+                try:
                     probe.bind(addr)
-        except OSError as e:
-            self.skipTest(f"sockets not available here ({e})")
+                except OSError as e:
+                    if denied(e):                               # this environment forbids sockets
+                        self.skipTest(f"sockets not permitted here ({e})")
+                    self.fail(f"cannot bind {addr[0]}:{addr[1]} for the tunnel test ({e}); "
+                              f"is something else using port 5000?")
         path = os.path.join(os.path.dirname(__file__), "..", "tunnel", "tunnel_5000.py")
         env = {**os.environ, "PROXY_IP": "127.0.0.2", "AGENT_IPS": "127.0.0.1", "TUNNEL_DEBUG": "1",
                "PYTHONUNBUFFERED": "1"}
