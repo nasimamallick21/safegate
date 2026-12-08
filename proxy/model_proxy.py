@@ -150,6 +150,11 @@ def protective(act, val):
     return (act in ("alarm", "evac_light") and val == 1) or (act in ("door_lock", "gas_pump") and val == 0)
 
 
+def _finite(v):
+    """A real, finite number (not None, not a string, not NaN/Infinity, not True/False)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
 class IncompleteTelemetry(Exception):
     """The plant could not be read completely: the model must not score guesses."""
 
@@ -182,7 +187,8 @@ def live_raw(controller, rack, act, val, num_racks=None):
                 raw[f"{s}_{p}_{sensor}"] = readings.get(name)
                 q = quality.get(name, {})
                 status = q.get("status") if isinstance(q, dict) else q
-                if readings.get(name) is None or status != "good":     # absent quality = unknown
+                val = readings.get(name)
+                if not _finite(val) or status != "good":                 # absent quality = unknown
                     raise IncompleteTelemetry(f"{name} missing or not good ({status})")
                 raw[f"{s}_{p}_{sensor}_q"] = "good"
             try:
@@ -191,7 +197,7 @@ def live_raw(controller, rack, act, val, num_racks=None):
                 raise IncompleteTelemetry(f"rack{r}-{p}-proximity history unreadable ({type(e).__name__})")
             def _ok(smp):
                 q = smp.get("quality")
-                return smp.get("value") is not None and (q.get("status") if isinstance(q, dict) else q) == "good"
+                return _finite(smp.get("value")) and (q.get("status") if isinstance(q, dict) else q) == "good"
             if len(samples) < 5 or not all(_ok(smp) for smp in samples[-5:]):
                 raise IncompleteTelemetry(f"rack{r}-{p}-proximity history incomplete or not good")
             for i, smp in enumerate(samples[-5:], 1):
@@ -200,8 +206,10 @@ def live_raw(controller, rack, act, val, num_racks=None):
             st = states.get(f"rack{r}-{a}")
             if st is None:
                 raise IncompleteTelemetry(f"rack{r}-{a} state missing")
+            if not isinstance(st, dict) or not isinstance(st.get("faulted"), bool):
+                raise IncompleteTelemetry(f"rack{r}-{a} fault state missing")
             if isinstance(st, dict):
-                raw[f"{s}_{a}_fault"] = int(bool(st.get("faulted")))     # as in the training data
+                raw[f"{s}_{a}_fault"] = int(st["faulted"])                 # as in the training data
                 st = st.get("commanded", st.get("value", st.get("effective")))
             raw[f"{s}_{a}_cmd"] = st
     cur = raw.get(f"t_{act}_cmd")

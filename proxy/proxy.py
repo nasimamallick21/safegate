@@ -128,6 +128,7 @@ def handle(action):
         print(f"BLOCKED REQUEST: {why}")
         answer = HttpMessage.response("403 Forbidden", {"status": "blocked", "reason": why,
                                                          "blocked_by": "safegate"})
+        action.safegate_answered = True
         agent.send_result(answer)
         log_traffic(action, answer, "blocked")
         return
@@ -165,15 +166,18 @@ def handle(action):
             print(f"BLOCKED: {action.actuator} = {action.value}  ({reason.lower()})")   # always shown
             answer = agent.blocked(action.actuator, action.value, reason)
             raw("to agent", answer)
+            action.safegate_answered = True
             agent.send_result(answer)
             log_traffic(action, answer, "blocked")
             return                                     # blocked: never sent to the controller
         else:
             print(f"WOULD BE BLOCKED (watch mode, sent anyway): {action.actuator} = {action.value}  ({reason.lower()})")
 
+    action.safegate_forwarded = True
     result = controller.send_action(action)            # ask the controller
     raw("from controller", result)
     gate.response(describe_answer(action, result), kind)
+    action.safegate_answered = True
     agent.send_result(result)                          # answer back to 5000
     verdict = "read" if not action.is_command() else ("allowed" if allowed else "would_block")
     log_traffic(action, result, verdict)
@@ -192,7 +196,17 @@ def main():
         try:
             handle(action)
         except Exception as e:                         # one bad message must never stop SafeGate
-            print(f"[proxy] error handling request ({type(e).__name__}: {e}) - nothing sent to controller")
+            forwarded = getattr(action, "safegate_forwarded", False)
+            print(f"[proxy] error handling request ({type(e).__name__}: {e})"
+                  + (" - it had already been sent to the controller" if forwarded else " - not sent to the controller"))
+            if not getattr(action, "safegate_answered", False):          # the agent must never wait forever
+                try:
+                    agent.send_result(HttpMessage.response(
+                        "504 Gateway Timeout" if forwarded else "500 Internal Server Error",
+                        {"status": "error", "blocked_by": "safegate", "error": type(e).__name__,
+                         "outcome": "unknown" if forwarded else "not_sent"}))
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

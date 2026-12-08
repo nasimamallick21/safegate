@@ -263,7 +263,8 @@ class ModelMissingTelemetry(unittest.TestCase):
 
         def get(self, path, **kw):
             import model_proxy as m
-            return {"details": {f"rack{r}-{a}": {"commanded": 0} for r in range(1, 11) for a in m.ACTUATORS}}
+            return {"details": {f"rack{r}-{a}": {"commanded": 0, "faulted": False}
+                                for r in range(1, 11) for a in m.ACTUATORS}}
 
         def rec_telemetry(self, r):
             if self.drop == "rack":
@@ -634,6 +635,77 @@ class Audit8(unittest.TestCase):
         rule = next(r for r in DEFAULTS["rules"] if r["actuator_type"] == "sprinkler" and r["when"] == "on")
         ok, why = rule_ai.replay(rule, RISKS, rule_ai.critical_cases(10), rule_ai.limits_of(EXAMPLE_PLANT), 10)
         self.assertTrue(ok, why)
+
+
+class Audit9(unittest.TestCase):
+    def test_non_numeric_or_non_finite_readings_block_the_model(self):
+        import model_proxy
+        for bad in ("not-a-number", float("nan"), float("inf"), True):
+            class Bad(ModelMissingTelemetry.Ctrl):
+                def rec_telemetry(self, r, bad=bad):
+                    d = super().rec_telemetry(r)
+                    d["readings"][next(iter(d["readings"]))] = bad
+                    return d
+            ok, why = model_proxy.check(Bad(), "rack3-hvac", 1)
+            self.assertFalse(ok, (bad, why))
+
+    def test_malformed_history_value_blocks_the_model(self):
+        import model_proxy
+
+        class BadHist(ModelMissingTelemetry.Ctrl):
+            def ask_history(self, sensor_id, n):
+                return [{"value": "x", "quality": {"status": "good"}}] * n
+        self.assertFalse(model_proxy.check(BadHist(), "rack3-hvac", 1)[0])
+
+    def test_missing_fault_field_is_incomplete(self):
+        import model_proxy
+
+        class NoFault(ModelMissingTelemetry.Ctrl):
+            def get(self, path, **kw):
+                d = super().get(path)
+                d["details"]["rack3-hvac"] = {"commanded": 0}
+                return d
+        ok, why = model_proxy.check(NoFault(), "rack3-hvac", 1)
+        self.assertFalse(ok, why)
+
+    def test_malformed_rule_sets_do_not_raise(self):
+        for bad in ({"rules": ["not-an-object"]}, {"rules": "x"}, ["x"], None, {"rules": [{"actuator_type": 5}]}):
+            good, problems = engine.validate(bad, RISKS, SENSORS)
+            self.assertEqual(good, [], bad)
+            self.assertTrue(problems, bad)
+
+    def test_check_action_answers_even_with_a_broken_rule_file(self):
+        import checks
+        orig = engine.load_rules
+        engine.load_rules = lambda cap: {"source": "file", "rules": ["not-an-object"]}
+        checks._cap.clear(); checks._cap.update(EXAMPLE_PLANT)
+        try:
+            ok, why = checks.check_action("rack3-hvac", 1, FakeController(plant()))
+        finally:
+            engine.load_rules = orig
+            checks._cap.clear()
+        self.assertFalse(ok, why)
+
+    def test_redaction_covers_more_credential_names(self):
+        import redact
+        msg = ("GET / HTTP/1.1\r\nX-Auth-Token: SECRET\r\nX-Session-Id: SECRET\r\n\r\n"
+               '{"refresh_token": "SECRET", "client_secret": "SECRET", "apiKey": "SECRET", "user": "ok"}')
+        out = redact.text(msg)
+        self.assertNotIn("SECRET", out)
+        self.assertIn('"user": "ok"', out)
+
+    def test_demo_plant_is_complete_for_the_model(self):
+        import io, contextlib, demo
+        buf, real_sleep = io.StringIO(), demo.time.sleep
+        demo.time.sleep = lambda *a: None
+        try:
+            with contextlib.redirect_stdout(buf):
+                demo.chain()
+        finally:
+            demo.time.sleep = real_sleep
+        out = buf.getvalue()
+        self.assertNotIn("telemetry incomplete", out)
+        self.assertIn("harm score", out)
 
 
 if __name__ == "__main__":

@@ -232,8 +232,15 @@ def validate(rule_set, risks, sensors=None):
     """Format check. Returns (good_rules, problems).
     sensors: the plant's sensor types; a max_below on any other sensor is rejected."""
     good, problems = [], []
-    for r in rule_set.get("rules", []):
+    rules = rule_set.get("rules") if isinstance(rule_set, dict) else None
+    if not isinstance(rules, list):
+        return [], ["rule set must be an object with a 'rules' list"]
+    for r in rules:
+        if not isinstance(r, dict):
+            problems.append(f"rule {r!r} is not an object"); continue
         kind = r.get("actuator_type")
+        if not isinstance(kind, str):
+            problems.append(f"rule {r!r}: 'actuator_type' must be a text"); continue
         if kind not in risks:
             problems.append(f"{kind}: unknown actuator type"); continue
         if risks[kind] not in KNOWN_RISKS:

@@ -52,12 +52,16 @@ def check_action(name, value, controller):
             return _log(name, value, False, "error", f"plant description unavailable ({type(e).__name__})", start)
         hc.load_config(controller)
     risks = {k: (v or {}).get("risk", "unknown") for k, v in _cap.get("actuator_types", {}).items()}
-    rule_set = engine.load_rules(_cap)
-    if rule_set.get("source", "").startswith("default") is False:      # a rule FILE: check it like the AI's
-        good, problems = engine.validate(rule_set, risks, set(_cap.get("sensor_types", {})) or None)
-        for p in problems:
-            log["stateless"].event(f"rule ignored ({p})")
-        rule_set = {**rule_set, "rules": good}
+    try:
+        rule_set = engine.load_rules(_cap)
+        source = rule_set.get("source", "") if isinstance(rule_set, dict) else ""
+        if not str(source).startswith("default"):            # a rule FILE: check it like the AI's
+            good, problems = engine.validate(rule_set, risks, set(_cap.get("sensor_types", {})) or None)
+            for p in problems:
+                log["stateless"].event(f"rule ignored ({p})")
+            rule_set = {"source": str(source) or "rule file", "rules": good}
+    except Exception as e:                               # unreadable rules -> safe side, but always answer
+        return _log(name, value, False, "error", f"rule set unusable ({type(e).__name__}), blocked", start)
     try:
         allowed, reason = engine.decide(name, value, LiveView(controller), rule_set, risks)
     except Exception as e:                               # history unreadable -> safe side

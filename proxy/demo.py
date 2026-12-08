@@ -68,9 +68,10 @@ def chain(pause=1.6):
                     rd[f"rack{r}-{p}-{k}"], q[f"rack{r}-{p}-{k}"] = v, {"status": "good"}
             return {"readings": rd, "quality": q}
         def ask_history(s, n, k):
-            r = int(n.split("-")[0][4:]); return [{"value": 0.9 if r in s.pe else 0.0}] * k
+            r = int(n.split("-")[0][4:]); return [{"value": 0.9 if r in s.pe else 0.0, "quality": {"status": "good"}}] * k
         def get(s, path, **kw):
-            return {"details": {f"rack{r}-{a}": 0 for r in range(1, 11) for a in mp.ACTUATORS}}
+            return {"details": {f"rack{r}-{a}": {"commanded": 0, "faulted": False}
+                                for r in range(1, 11) for a in mp.ACTUATORS}}
 
     plant = Plant(people={3}, fire={3})
     risk = {"gas_pump": "lethal_to_humans", "door_lock": "traps_humans", "power_breaker": "removes_life_safety_systems",

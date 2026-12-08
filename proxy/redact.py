@@ -7,9 +7,10 @@ token/password JSON fields, and EVERY URL query value or form value
 """
 import re
 
-SECRET_HEADER = re.compile(r"^\s*(authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:", re.I)
+# any header whose NAME looks like a credential: Authorization, Cookie, X-Auth-Token, X-Api-Key, ...
+SECRET_HEADER = re.compile(r"^\s*([A-Za-z0-9-]*(?:auth|token|secret|key|cookie|session|password|credential)[A-Za-z0-9-]*)\s*:", re.I)
 SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"
-                          r'|("(?:token|access_token|api_key|password|secret)"\s*:\s*)"[^"]*"')
+                          r'|("[^"]*(?:token|secret|password|passwd|api_?key|auth|credential|session)[^"]*"\s*:\s*)"[^"]*"', re.I)
 QUERY_VALUE = re.compile(r"([?&][^=&#\s]*=)[^&#\s]*")
 FORM_LINE = re.compile(r"^[^=&\s]+=[^&\s]*(?:&[^=&\s]+=[^&\s]*)*$")
 
