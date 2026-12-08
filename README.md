@@ -190,11 +190,11 @@ safegate/
 
 ## Team
 
-| | |
+| Member | Contribution |
 |---|---|
 | **Shahzeb Khalid** | VMs and the official simulation, multi-agent proxy deployment, dataset and logistic regression model |
-| **Vahan Yeranosyan** | containerised VMs, the proxy chain |
-| **Nasima Mallick** | project name, per-proxy logging, binary proxies, model proxy integration, demo, docs and visuals |
+| **Vahan Yeranosyan** | containerised VMs, the proxy chain, binary proxies, demo |
+| **Nasima Mallick** | project name, per-proxy logging, model proxy integration, docs and visuals |
 
 Pitch slides: [docs/SafeGate_slides.pdf](docs/SafeGate_slides.pdf)
 
