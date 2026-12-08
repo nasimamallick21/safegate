@@ -181,6 +181,8 @@ def replay(rule, risks, cases, limits, num_racks):
     """Reject a rule that ALLOWS a human-endangering action where someone may be."""
     kind, when = rule["actuator_type"], rule["when"]
     risk = risks.get(kind)
+    if engine.is_protective(kind, 1 if when == "on" else 0, risks) and rule.get("require"):
+        return False, f"{kind} {when} is protective: it must never need conditions"
     one = {"rules": [rule]}
     for name, snap, _ in cases:
         view = SnapshotView(snap, limits, num_racks)
@@ -193,6 +195,11 @@ def replay(rule, risks, cases, limits, num_racks):
                 return False, f"replay '{name}': would allow {kind} on in rack{rack} with someone maybe there"
             if when == "off" and risk == "safe" and allowed and (maybe_person or view.fire(rack) is not False):
                 return False, f"replay '{name}': would switch {kind} off in rack{rack} during danger"
+            if when == "off" and risk not in engine.OFF_IS_SAFE and risk != "safe" and allowed:
+                wet = view.highest(rack, "humidity")
+                if view.fire(rack) is not False or wet is None or wet >= engine.WET_HUMIDITY:
+                    return False, (f"replay '{name}': would undo {kind} in rack{rack} while it is "
+                                   f"burning, wet or unknown")
     return True, "passed replay"
 
 

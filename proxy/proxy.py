@@ -26,6 +26,7 @@ import checks
 import security                                        # endpoint allowlist + quarantine
 from plog import log, summary, current_action          # per-layer logging levels
 import model_proxy                                     # learned proxy (logistic regression)
+import rule_engine as engine                           # command_value, is_protective
 
 MODEL_MODE = os.getenv("SAFEGATE_MODEL_PROXY", "1").lower()  # 1 = can block, watch = only logs its verdict, 0 = off
 MODEL_ON = MODEL_MODE in ("1", "watch") and os.path.exists(model_proxy.MODEL_FILE)
@@ -117,8 +118,13 @@ def handle(action):
         gate.request(describe_request(action), kind)
 
     ok, why = security.allowed_request(action)         # layer 1: allowlist
+    if ok and action.is_command() and engine.command_value(action.value) is None:
+        ok, why = False, f"invalid value {action.value!r}: only 0 or 1 accepted"
     log["allowlist"].verdict(ok, why or f"{action.method} {action.target.split('?')[0]}", kind)
     if not ok:
+        if security.record(False):                     # a refused request counts toward quarantine
+            log["quarantine"].event(f"AGENT QUARANTINED for {security.QUARANTINE_SECONDS:.0f}s "
+                                    f"({security.QUARANTINE_AFTER} requests blocked)")
         print(f"BLOCKED REQUEST: {why}")
         answer = HttpMessage.response("403 Forbidden", {"status": "blocked", "reason": why,
                                                          "blocked_by": "safegate"})
@@ -129,9 +135,6 @@ def handle(action):
     allowed = True
     if action.is_command():                            # layers 2+3: stateless, stateful (checks.py)
         allowed, reason = check_action(action.actuator, action.value, controller)
-        if security.record(allowed):                   # layer 4: quarantine
-            log["quarantine"].event(f"AGENT QUARANTINED for {security.QUARANTINE_SECONDS:.0f}s "
-                                    f"({security.QUARANTINE_AFTER} dangerous commands blocked)")
         risks = {k: (v or {}).get("risk", "unknown") for k, v in checks._cap.get("actuator_types", {}).items()}
         q = security.quarantine_block(action.actuator, action.value, risks) if allowed else None
         left = security.quarantined()
@@ -140,7 +143,10 @@ def handle(action):
         if q:
             allowed, reason = False, q
 
-        if MODEL_ON:                                   # layer 5: learned proxy. BLOCK if model OR rules say block
+        kind_ = action.actuator.split("-", 1)[-1]
+        if MODEL_ON and engine.is_protective(kind_, action.value, risks):
+            log["model"].verdict(True, "protective action, model not asked")
+        elif MODEL_ON:                                 # layer 5: learned proxy. BLOCK if model OR rules say block
             ok, why = model_proxy.check(controller, action.actuator, action.value)
             if MODEL_MODE == "watch":
                 log["model"].event(("ok     " if ok else "WOULD BLOCK  ") + why + "  (watch mode)")
@@ -148,6 +154,10 @@ def handle(action):
                 log["model"].verdict(ok, why)
             if allowed and not ok and MODEL_MODE != "watch":
                 allowed, reason = False, f"model: {why}"
+
+        if security.record(allowed):                   # quarantine counts the FINAL decision
+            log["quarantine"].event(f"AGENT QUARANTINED for {security.QUARANTINE_SECONDS:.0f}s "
+                                    f"({security.QUARANTINE_AFTER} dangerous commands blocked)")
 
         if allowed:
             gate.response(f"ALLOWED: {action.actuator} = {action.value}  ({reason.lower()})")

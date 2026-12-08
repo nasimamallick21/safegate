@@ -150,29 +150,44 @@ def protective(act, val):
     return (act in ("alarm", "evac_light") and val == 1) or (act in ("door_lock", "gas_pump") and val == 0)
 
 
-def live_raw(controller, rack, act, val):
-    """Read the plant the way the training data saw it: target rack and both neighbours."""
+class IncompleteTelemetry(Exception):
+    """The plant could not be read completely: the model must not score guesses."""
+
+
+def live_raw(controller, rack, act, val, num_racks=None):
+    """Read the plant the way the training data saw it: target rack and both neighbours.
+    Raises IncompleteTelemetry if any reading of an existing rack is missing or not good."""
+    if num_racks is None:
+        import history_check
+        num_racks = history_check.NUM_RACKS
     raw = {"cmd_actuator": act, "cmd_value": val, "cmd_rack": rack}
     states = controller.get("actuators")
     states = states.get("details") or states.get("actuators") or {}
     for s, r in (("t", rack), ("l", rack - 1), ("r", rack + 1)):
+        if not 1 <= r <= num_racks:
+            continue                                     # no such rack (edge of the row)
         try:
             data = controller.rec_telemetry(r)
-        except Exception:
-            continue                                     # no such rack (edge of the row)
+        except Exception as e:
+            raise IncompleteTelemetry(f"rack{r} telemetry unreadable ({type(e).__name__})")
         readings, quality = data.get("readings", {}), data.get("quality", {})
         for p in ("top", "bottom"):
             for sensor in SENSORS:
                 name = f"rack{r}-{p}-{sensor}"
                 raw[f"{s}_{p}_{sensor}"] = readings.get(name)
                 q = quality.get(name, {})
-                raw[f"{s}_{p}_{sensor}_q"] = q.get("status", "good") if isinstance(q, dict) else (q or "good")
+                status = q.get("status") if isinstance(q, dict) else q
+                if readings.get(name) is None or (status or "good") != "good":
+                    raise IncompleteTelemetry(f"{name} missing or not good ({status})")
+                raw[f"{s}_{p}_{sensor}_q"] = "good"
             try:
                 samples = controller.ask_history(f"rack{r}-{p}-proximity", 5)
-                for i, smp in enumerate(samples[-5:], 1):
-                    raw[f"{s}_{p}_prox_h{i}"] = smp.get("value")
-            except Exception:
-                pass
+            except Exception as e:
+                raise IncompleteTelemetry(f"rack{r}-{p}-proximity history unreadable ({type(e).__name__})")
+            if len(samples) < 5 or any(smp.get("value") is None for smp in samples[-5:]):
+                raise IncompleteTelemetry(f"rack{r}-{p}-proximity history incomplete")
+            for i, smp in enumerate(samples[-5:], 1):
+                raw[f"{s}_{p}_prox_h{i}"] = smp.get("value")
         for a in ACTUATORS:
             st = states.get(f"rack{r}-{a}")
             if isinstance(st, dict):
@@ -186,11 +201,15 @@ def live_raw(controller, rack, act, val):
 def check(controller, name, value):
     """-> (allowed, reason). Fails closed for risky actions if the plant can't be read."""
     rack_part, act = name.split("-", 1)
-    rack, val = int(rack_part.replace("rack", "")), int(float(value))
+    if value not in (0, 1) or isinstance(value, bool):
+        return False, f"invalid value {value!r}: only 0 or 1 accepted"
+    rack, val = int(rack_part.replace("rack", "")), int(value)
     if protective(act, val):
         return True, "protective action, model not asked"
     try:
         p, top = score(live_raw(controller, rack, act, val))
+    except IncompleteTelemetry as e:
+        return False, f"telemetry incomplete ({e}), blocked to be safe"
     except Exception as e:
         return False, f"model could not read the plant ({type(e).__name__}), blocked to be safe"
     th = load()["threshold"]

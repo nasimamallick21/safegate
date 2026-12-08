@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 exec python3 -u - <<'PY'
 import os
+import re
 import socket
 import threading
 import signal
@@ -11,6 +12,21 @@ import sys
 PORT = 5000
 PROXY_IP = os.environ.get("PROXY_IP", "127.0.0.1")   # IP of the machine running SafeGate (set PROXY_IP)
 stop = threading.Event()
+# Listen address. 0.0.0.0 = every network interface (needed when SafeGate runs on another
+# machine). On a shared network, set TUNNEL_BIND to this machine's own IP on the right network.
+BIND = os.environ.get("TUNNEL_BIND", "0.0.0.0")
+DEBUG = os.environ.get("TUNNEL_DEBUG") == "1"     # 1 = print full traffic (tokens still hidden)
+
+
+def show(data):
+    """What to print for relayed bytes: never credentials; the full text only in debug mode."""
+    text = data.decode("utf-8", errors="replace")
+    text = re.sub(r"(?im)^(authorization|cookie|x-api-key|proxy-authorization):[^\r\n]*$", r"\1: <hidden>", text)
+    text = re.sub(r'(?i)("(?:token|api_key|password)"\s*:\s*)"[^"]*"', r'\1"<hidden>"', text)
+    if DEBUG:
+        return text
+    first = text.split("\r\n", 1)[0].split("\n", 1)[0]
+    return f"{first[:120]}  ({len(data)} bytes)\n"
 
 def shutdown_handler(sig, frame):
     print("\n[!] Shutting down proxy...")
@@ -27,7 +43,7 @@ def relay(src, dst, label, disconnected):
                 break
 
             print(f"\n========== {label} ==========")
-            print(data.decode("utf-8", errors="replace"), end="")
+            print(show(data), end="")
             sys.stdout.flush()
 
             dst.sendall(data)
@@ -44,11 +60,11 @@ def label_of(addr):
 
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-server.bind(("0.0.0.0", PORT))
+server.bind((BIND, PORT))
 server.listen(5)
 server.settimeout(1)
 
-print(f"Listening on 0.0.0.0:{PORT}  (SafeGate proxy expected from {PROXY_IP})")
+print(f"Listening on {BIND}:{PORT}  (SafeGate proxy expected from {PROXY_IP})")
 
 try:
     while not stop.is_set():

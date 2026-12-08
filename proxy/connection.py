@@ -213,6 +213,7 @@ class Link:
             raise ConnectionError(f"{self.name} not connected")
         try:
             with self.send_lock:
+                self.sendall_started = True       # from here on, bytes may have left this machine
                 self.sock.sendall(msg.to_bytes())
         finally:
             self.awaiting_reply = False
@@ -241,12 +242,14 @@ class Link:
         # sending it again could repeat a physical action, so it fails instead.
         safe_to_repeat = msg.method == "GET"
         for attempt in (1, 2):
+            self.sendall_started = False
             sent = False
             try:
                 self.send(msg)
                 sent = True
                 return self.receive(timeout)
             except (ConnectionError, OSError, queue.Empty):
+                sent = sent or getattr(self, "sendall_started", False)   # partial send counts as sent
                 if attempt == 2 or (sent and not safe_to_repeat):
                     raise ConnectionError(f"{self.name} not answering"
                                           + ("" if safe_to_repeat or not sent else

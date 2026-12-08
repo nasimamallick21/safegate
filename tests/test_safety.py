@@ -178,5 +178,144 @@ class DelayedControllerReply(unittest.TestCase):
         self.assertEqual(len(link.sent), 2)
 
 
+class ProtectiveAndFloors(unittest.TestCase):
+    def test_protective_actions_pass_even_with_a_blocking_rule(self):
+        hostile = {"rules": [{"actuator_type": "alarm", "when": "on",
+                              "require": [{"check": "no_fire", "scope": "self"}]}]}
+        data = plant(r3=calm(3, temperature=250.0))
+        self.assertTrue(engine.decide("rack3-alarm", 1, View(data), hostile, RISKS)[0])
+        self.assertTrue(engine.decide("rack3-gas_pump", 0, View(data), hostile, RISKS)[0])
+
+    def test_power_back_on_into_fire_blocked_even_by_a_permissive_rule(self):
+        permissive = {"rules": [{"actuator_type": "power_breaker", "when": "off", "require": []}]}
+        data = plant(r3=calm(3, temperature=250.0))
+        ok, why = engine.decide("rack3-power_breaker", 0, View(data), permissive, RISKS)
+        self.assertFalse(ok, why)
+
+
+class StrictValues(unittest.TestCase):
+    def test_only_exact_0_and_1(self):
+        for bad in (0.5, 2, -1, "1", True, None, float("nan")):
+            self.assertIsNone(engine.command_value(bad), bad)
+        self.assertEqual(engine.command_value(1.0), 1)
+        self.assertEqual(engine.command_value(0), 0)
+
+    def test_half_is_blocked_everywhere(self):
+        ok, _ = engine.decide("rack3-hvac", 0.5, View(plant()), DEFAULTS, RISKS)
+        self.assertFalse(ok)
+        import model_proxy
+        self.assertFalse(model_proxy.check(None, "rack3-hvac", 0.5)[0])
+
+    def test_quarantine_treats_invalid_as_on(self):
+        import security
+        security._quarantine_until = 10 ** 12
+        try:
+            self.assertIsNotNone(security.quarantine_block("rack3-hvac", 0.5, RISKS))
+            self.assertIsNone(security.quarantine_block("rack3-hvac", 0, RISKS))
+        finally:
+            security._quarantine_until = 0.0
+
+
+class UnknownThings(unittest.TestCase):
+    def test_unknown_rack_is_blocked(self):
+        ok, why = engine.decide("rack999-alarm", 1, View(plant()), DEFAULTS, RISKS)
+        self.assertFalse(ok, why)
+
+    def test_unknown_risk_is_blocked_and_gets_no_default_rule(self):
+        cap = {"actuator_types": {"mystery": {"risk": "unclear"}}, "sensor_types": {}}
+        self.assertEqual(engine.default_rules(cap)["rules"], [])
+        ok, _ = engine.decide("rack3-mystery", 1, View(plant()), engine.default_rules(cap),
+                              {"mystery": "unclear"})
+        self.assertFalse(ok)
+
+    def test_partial_history_is_unknown_for_highest(self):
+        data = calm(3)
+        data[(3, "humidity")] = [(40.0, "good")]          # 1 sample instead of a full history
+        self.assertIsNone(hc.highest(FakeController(data), 3, "humidity"))
+
+
+class AIRuleVerifier(unittest.TestCase):
+    def cases(self):
+        import rule_ai
+        return rule_ai.critical_cases(10)
+
+    def verify(self, rule):
+        import rule_ai
+        limits = rule_ai.limits_of(EXAMPLE_PLANT)
+        cases = self.cases()
+        return rule_ai.replay(rule, RISKS, cases, limits, 10)
+
+    def test_power_back_on_without_conditions_is_rejected(self):
+        ok, why = self.verify({"actuator_type": "power_breaker", "when": "off", "require": []})
+        self.assertFalse(ok, why)
+
+    def test_conditions_on_a_protective_action_are_rejected(self):
+        ok, why = self.verify({"actuator_type": "alarm", "when": "on",
+                               "require": [{"check": "no_fire", "scope": "self"}]})
+        self.assertFalse(ok, why)
+
+
+class ModelMissingTelemetry(unittest.TestCase):
+    class Ctrl:
+        def __init__(self, drop=None):
+            self.drop = drop
+
+        def get(self, path, **kw):
+            return {"details": {}}
+
+        def rec_telemetry(self, r):
+            if self.drop == "rack":
+                raise OSError("timeout")
+            import model_proxy as m
+            names = [f"rack{r}-{p}-{s}" for p in ("top", "bottom") for s in m.SENSORS]
+            readings = {n: 0.0 for n in names}
+            quality = {n: {"status": "good"} for n in names}
+            if self.drop == "sensor":
+                readings.pop(names[0])
+            if self.drop == "stale":
+                quality[names[0]] = {"status": "stale"}
+            return {"readings": readings, "quality": quality}
+
+        def ask_history(self, sensor_id, n):
+            return [] if self.drop == "history" else [{"value": 0.0}] * n
+
+    def test_missing_telemetry_blocks(self):
+        import model_proxy
+        for drop in ("rack", "sensor", "stale", "history"):
+            ok, why = model_proxy.check(self.Ctrl(drop), "rack3-hvac", 1)
+            self.assertFalse(ok, (drop, why))
+            self.assertIn("incomplete", why)
+
+    def test_complete_telemetry_is_scored(self):
+        import model_proxy
+        _ok, why = model_proxy.check(self.Ctrl(), "rack3-hvac", 1)
+        self.assertIn("harm score", why)
+
+    def test_model_file_matches_feature_builder(self):
+        import model_proxy
+        m = model_proxy.load()
+        self.assertEqual(len(m["features"]), 266)
+        self.assertEqual(len(set(m["features"])), 266)
+        self.assertTrue(len(m["coef"]) == len(m["mean"]) == len(m["scale"]) == 266)
+        raw = model_proxy.live_raw(self.Ctrl(), 3, "hvac", 1)
+        self.assertEqual(set(model_proxy.features(raw)), set(m["features"]))
+
+
+class PartialSend(unittest.TestCase):
+    def test_failure_during_sendall_is_not_retried(self):
+        link = connection.Link.__new__(connection.Link)
+        link.addr, link.name, link.inbox, link.calls = "test:1", "test", queue.Queue(), 0
+
+        def send(msg, **kw):
+            link.calls += 1
+            link.sendall_started = True
+            raise OSError("connection reset during sendall")
+        link.send = send
+        cmd = connection.HttpMessage.request("POST", "/actuator/rack3-gas_pump/command")
+        with self.assertRaises(ConnectionError):
+            link.request(cmd, timeout=0)
+        self.assertEqual(link.calls, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

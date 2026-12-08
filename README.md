@@ -17,6 +17,8 @@ Built at <b>hackaTUM 2026</b> for the Siemens challenge <i>"Who Survives When th
 
 An AI agent controls a simulated data center: fans, HVAC, door locks, power breakers, sprinklers and a fire-suppression gas pump. Used at the wrong moment, some of these kill people: gas into a rack with someone inside, a locked door during a fire, power back on in a rack that is still wet.
 
+> **Research prototype.** SafeGate was built and tested against a plant *simulation*. It is not certified and must not be used to control real equipment.
+
 **SafeGate sits between the agent and the plant.** Every command passes a chain of small, independent proxies. Any one of them can stop a dangerous action; protective actions always pass.
 
 <p align="center"><img src="docs/images/demo_chain.png" alt="Terminal output of the demo: gas into a burning rack with a person inside is blocked by the stateful proxy and the model; the alarm and unlocking the door are allowed" width="85%"></p>
@@ -45,7 +47,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
-python -m unittest discover tests      # 19 regression tests for the safety logic
+python -m unittest discover tests      # 33 regression tests for the safety logic
 ```
 
 ---
@@ -79,6 +81,9 @@ flowchart LR
 
 - **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off.
 - **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked. Missing or bad-quality readings count as *unknown*: they never prove "no fire", and never prove "fire" either.
+- **Only 0 or 1:** a command value like `0.5` is refused before any proxy has to interpret it. Unknown racks and devices with an unknown risk label are blocked.
+- **The model never guesses:** if any reading it needs is missing or not good, the model blocks instead of scoring incomplete data.
+- **The AI can't loosen the floors:** a proposed rule that would add conditions to a protective action, or restore power to a burning, wet or unknown rack, is rejected; the fixed floors apply whatever the rules say.
 - **Off is not automatically safe:** switching an alarm off, or turning a rack's power back on, needs a rule; without one it is blocked. Power only comes back to a rack that is not burning or wet.
 - **No repeated commands:** if the controller doesn't answer a command in time, SafeGate reports it as failed instead of sending it a second time.
 - **Safety floor:** anything the plant marks dangerous to people needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there". The AI rule writer cannot loosen this.
@@ -108,7 +113,7 @@ More: [safety concept](docs/SAFETY.md) · [binary proxies](docs/BOOLEAN_PROXIES.
 | ROC AUC | **0.860** |
 | Trade-off | 32.4 % of harmless commands are blocked too. We accept false alarms; a missed deadly command is worse. |
 
-Details and limits: [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md). The training pipeline is on the [`dev` branch](../../tree/dev).
+These are **simulation results**, reported by our training pipeline (on the [`dev` branch](../../tree/dev)). The training data and out-of-fold predictions are not in this repository, so the numbers can't be reproduced from `main` alone, and they say nothing about a real data center. Details and limits: [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md).
 
 ---
 
@@ -128,6 +133,8 @@ python proxy/rule_ai.py               # optional: Claude proposes + verifies rul
 python dashboard/proxy_dashboard.py   # after a run: dashboard picture from the logs
 streamlit run dashboard/dashboard.py  # live view
 ```
+
+On the agent side, `tunnel/tunnel_5000.py` prints only the first line of each request (`TUNNEL_DEBUG=1` for full traffic, with credentials hidden) and listens on `TUNNEL_BIND` (default `0.0.0.0`; set it to one interface on a shared network).
 
 Run everything from the repository root: `rules.json` and the logs are read from the folder you start in (override the rules file with `SAFEGATE_RULES`). Every command, test mode and troubleshooting tip is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
 
@@ -174,7 +181,7 @@ safegate/
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
 ├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
-├── tests/                    regression tests (standard library only)
+├── tests/                    33 regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```

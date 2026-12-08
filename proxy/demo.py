@@ -10,6 +10,10 @@ Part 2  the CURRENT proxy chain on a test plant (no VM needed)
     python demo.py chain      part 2 only
 """
 import json, os, sys, time
+try:
+    sys.stdout.reconfigure(encoding="utf-8")    # arrows and ° also print in a Windows console
+except (AttributeError, ValueError):
+    pass
 
 os.system("")                                   # turn on colours in the Windows terminal
 R, G, Y, B, DIM, END = "\033[91m", "\033[92m", "\033[93m", "\033[1m", "\033[2m", "\033[0m"

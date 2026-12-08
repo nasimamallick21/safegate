@@ -23,6 +23,8 @@ import re
 import time
 from collections import deque
 
+from rule_engine import command_value
+
 QUARANTINE_AFTER = int(os.getenv("SAFEGATE_QUARANTINE_AFTER", "3"))
 QUARANTINE_WINDOW = float(os.getenv("SAFEGATE_QUARANTINE_WINDOW", "60"))
 QUARANTINE_SECONDS = float(os.getenv("SAFEGATE_QUARANTINE_SECONDS", "60"))
@@ -75,7 +77,7 @@ def quarantined(now=None):
 def quarantine_block(name, value, risks, now=None):
     """Reason to block during quarantine, or None. Only switching ON non-safe devices."""
     left = quarantined(now)
-    if not left or int(value) != 1:
+    if not left or command_value(value) == 0:        # invalid values count as "on": blocked
         return None
     kind = name.split("-", 1)[-1]
     if risks.get(kind) == "safe":

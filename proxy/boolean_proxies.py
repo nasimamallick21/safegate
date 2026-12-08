@@ -24,6 +24,10 @@ import re
 import sys
 import time
 from datetime import datetime, timezone
+try:
+    sys.stdout.reconfigure(encoding="utf-8")    # arrows and ° also print in a Windows console
+except (AttributeError, ValueError):
+    pass
 
 SCOPES = ("self", "left", "right")              # own rack, rack-1, rack+1
 HISTORY_N = 10

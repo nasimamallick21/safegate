@@ -85,9 +85,9 @@ def fire(controller, rack):
 
 
 def highest(controller, rack, sensor_type):
-    """Highest recent value, or None if any sample is missing or not good (= unknown)."""
+    """Highest recent value, or None (= unknown) if the history is incomplete or any sample is not good."""
     samples = history(controller, rack, sensor_type)
-    if not samples or any(st != "good" or v is None for v, st in samples):
+    if len(samples) < 2 * HISTORY_N or any(st != "good" or v is None for v, st in samples):
         return None
     return max(v for v, _ in samples)
 

@@ -82,4 +82,6 @@ Dashboard: `stateful_proxy_dashboard.png` (`python proxy_dashboard.py`).
 
 - The chain blocks bad actions; it cannot do good ones on its own. Protective actions are never blocked, but someone (the agent or a person) still has to send them.
 - Thresholds come from the plant description; a real deployment should tune its margins to its own sensors.
-- Modifier proxies and a learned (classifier) proxy are designed but not built. A learned proxy would only be allowed to veto, never to approve.
+- Modifier proxies (the airbag idea) are designed but not built.
+- The learned proxy (logistic regression, `proxy/model_proxy.py`) is built and active. It can only veto, never approve, and it blocks when the plant can't be read completely. Its numbers come from the plant simulation, not from a real data center.
+- The 113 binary proxies (`proxy/boolean_proxies.py`) are a demonstration of the circuit idea; the live chain uses the rule engine.

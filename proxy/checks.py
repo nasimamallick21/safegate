@@ -80,7 +80,7 @@ def _show_layers(name, value, rule_set, risks, allowed, reason):
     src = rule_set.get("source", "?")
     log["stateless"].verdict(True, f"{kind} {'on' if on else 'off'}, risk {risk}, {src} rules"
                                     + (f" -> needs: {', '.join(needs)}" if needs else " -> no checks needed"))
-    log["stateful"].verdict(allowed, reason if needs else "nothing to check in history")
+    log["stateful"].verdict(allowed, reason if (needs or not allowed) else "nothing to check in history")
 
 
 def _log(name, value, allowed, decided_by, reason, start):

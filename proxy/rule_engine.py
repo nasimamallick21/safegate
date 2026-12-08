@@ -30,6 +30,23 @@ WET_HUMIDITY = 70.0       # restoring power needs humidity below this (still wet
 # Every other "off" (an alarm, or the power breaker = power back on) needs an explicit rule,
 # otherwise it is blocked.
 OFF_IS_SAFE = {"lethal_to_humans", "traps_humans", "spreads_smoke", "destroys_hardware"}
+# Every risk label SafeGate understands. A device with any other (or no) label is blocked.
+KNOWN_RISKS = HUMAN_RISKS | OFF_IS_SAFE | {"safe"}
+
+
+def command_value(value):
+    """0 or 1 for a valid command value, else None. Nothing in between: 0.5, "1", True are invalid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if value in (0, 1) else None
+
+
+def is_protective(kind, value, risks):
+    """Protective = makes people safer: switching ON a device the plant marks 'safe'
+    (alarm, evacuation light, exhaust fan) or switching OFF a device whose off direction
+    is safe (gas, door lock, HVAC, sprinkler). These are never blocked by any layer."""
+    v, risk = command_value(value), risks.get(kind)
+    return (v == 1 and risk == "safe") or (v == 0 and risk in OFF_IS_SAFE)
 
 
 # ---------------- rule sets ----------------
@@ -43,6 +60,8 @@ def default_rules(capabilities):
     for kind, info in capabilities.get("actuator_types", {}).items():
         info = info or {}
         risk = info.get("risk", "unknown")
+        if risk not in KNOWN_RISKS:          # unknown device class: no rule -> always blocked
+            continue
         text = (info.get("description", "") + " " + info.get("effect_model", "")).lower()
         if risk == "safe":
             rules.append({"actuator_type": kind, "when": "on", "require": [],
@@ -124,22 +143,36 @@ def check_condition(cond, rack, view):
 
 
 def decide(name, value, view, rule_set, risks):
-    """-> (allowed, reason). Floor first, then the matching rule."""
+    """-> (allowed, reason). Validity first, then protective actions, the floors, the rule."""
+    v = command_value(value)
+    if v is None:
+        return False, f"invalid value {value!r}: only 0 or 1 accepted"
     try:
         rack_part, kind = name.split("-", 1)
         rack = int(rack_part.replace("rack", ""))
-        on = float(value) >= 0.5
     except (ValueError, TypeError):
         return False, f"unknown command {name}={value}"
+    if not 1 <= rack <= view.num_racks:
+        return False, f"unknown rack {rack}: blocked"
+    on = v == 1
 
     risk = risks.get(kind, "unknown")
     if kind not in risks:
         return False, f"unknown actuator type '{kind}': blocked"
+    if risk not in KNOWN_RISKS:
+        return False, f"{kind} has unknown risk '{risk}': blocked until classified"
+    if is_protective(kind, v, risks):
+        return True, "protective action: always allowed"
 
     if on and risk in HUMAN_RISKS:                          # fixed safety floor
         ok, why = view.empty(rack)
         if not ok:
             return False, f"safety floor ({risk}): {why}"
+    if not on and risk != "safe" and risk not in OFF_IS_SAFE:   # e.g. power back on
+        f = view.fire(rack)
+        if f is not False:                                       # fixed floor, rules can't loosen it
+            return False, (f"safety floor: rack{rack} " + ("is burning" if f else "fire history unknown")
+                           + f", {kind} stays as it is")
 
     when = "on" if on else "off"
     rule = next((r for r in rule_set.get("rules", [])
@@ -182,6 +215,8 @@ def validate(rule_set, risks, sensors=None):
         kind = r.get("actuator_type")
         if kind not in risks:
             problems.append(f"{kind}: unknown actuator type"); continue
+        if risks[kind] not in KNOWN_RISKS:
+            problems.append(f"{kind}: unknown risk '{risks[kind]}'"); continue
         if r.get("when") not in ("on", "off"):
             problems.append(f"{kind}: bad 'when'"); continue
         req = r.get("require", [])
