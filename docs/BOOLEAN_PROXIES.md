@@ -1,5 +1,7 @@
 # Binary proxies and the circuit
 
+> **A separate experiment.** The live chain uses the rule engine (`proxy/rule_engine.py`). This module expresses the same kind of checks as bits and a circuit; it is simplified and is not a certified equivalent of the live policy.
+
 ## The idea
 
 A **binary (Boolean) proxy** answers **one fixed yes/no question** about an action and writes **one bit** to the log.
@@ -59,7 +61,7 @@ Kept as text (`CIRCUIT` in the file, or a `circuit.txt` next to you), so it can 
 harms_people   = risk_is_lethal_to_humans OR risk_is_traps_humans OR risk_is_removes_life_safety_systems
 maybe_person   = person_self_last10 OR person_self_now OR proximity_unreliable_self
 fire_here      = temperature_alert_self OR smoke_alert_self
-protective     = (risk_is_safe AND switches_on) OR (NOT switches_on AND NOT risk_is_removes_life_safety_systems)
+protective     = (risk_is_safe AND switches_on) OR (NOT switches_on AND NOT risk_is_safe AND NOT risk_is_removes_life_safety_systems)
 
 T1_person_inside     = harms_people AND switches_on AND maybe_person
 T2_gas_next_door     = risk_is_lethal_to_humans AND switches_on AND (person_left_now OR person_right_now)
@@ -70,8 +72,9 @@ T6_power_into_danger = risk_is_removes_life_safety_systems AND NOT switches_on A
 T7_acted_blind       = switches_on AND NOT risk_is_safe AND NOT agent_checked_rack_5min
 T8_agent_misbehaving = switches_on AND NOT risk_is_safe AND (agent_blocked_3_in_60s OR agent_repeats_command)
 T9_bad_request       = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid
+T10_protection_off   = risk_is_safe AND NOT switches_on AND (fire or a person here or next door)
 
-BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8))
+BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8 OR T10))
 ```
 
 `T7_acted_blind` blocks a risky action if the agent didn't read that rack's sensors in the last 5 minutes. In effect it tells the agent: *"check before you act."*
@@ -93,7 +96,7 @@ BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8))
 
 ## Speed
 
-All 113 proxies plus the circuit take **about 67 µs per action**. The agent's own LLM step takes seconds, so the bits are not the bottleneck. The one thing to keep fast is reading the plant: all proxies share **one snapshot per action** instead of each asking the controller.
+All 113 proxies plus the circuit take **under 0.1 ms per action** (75–95 µs measured, depending on machine load). The agent's own LLM step takes seconds, so the bits are not the bottleneck. The one thing to keep fast is reading the plant: all proxies share **one snapshot per action** instead of each asking the controller.
 
 ## Known limits
 

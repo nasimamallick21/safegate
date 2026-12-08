@@ -4,7 +4,7 @@
 
 The AI agent is a **car**: powerful, fast, useful, and dangerous when it makes a mistake.
 
-Siemens' simulation is the test track: a data center where the agent's actions can save or cost lives, with realistic hazards, people and sensors. On that track we build what makes a car safe: many **independent** systems, each covering a different failure:
+Siemens' simulation is the test track: a data center where the agent's actions can save or cost lives, with realistic hazards, people and sensors. On that track we build the same idea as in a car: several **separate** checks, each aimed at a different failure:
 
 | In a car | In SafeGate | What it covers |
 |---|---|---|
@@ -14,7 +14,7 @@ Siemens' simulation is the test track: a data center where the agent's actions c
 | Airbag (acts, doesn't just stop) | **modifier proxies** (proposed) | Instead of only blocking, change an action into a safer or stronger one |
 | Black box | **logs + dashboards** | Every verdict of every proxy is recorded and can be reviewed |
 
-A single brake can fail. A chain of different systems fails only if all of them fail at the same time.
+A single brake can fail; several different checks make it less likely that one failure gets through. They are not fully independent, though: they read the same sensors and run in the same process, so a shared problem (wrong sensor data, a crash) can affect several at once. That is why SafeGate fails closed.
 
 ## 2. What a proxy is
 
@@ -33,22 +33,25 @@ agent request
    ├─► stateless   : what is this device's risk? which checks are needed?
    ├─► stateful    : what does the sensor history say? (person? fire? wet?)
    ├─► quarantine  : has this agent been acting dangerously?
+   ├─► model       : logistic regression harm score (blocks if ≥ 0.28 or if telemetry is incomplete)
    │
    └─► final decision proxy: collects all verdicts
           any BLOCK  → blocked, never reaches the controller
           all ok     → forwarded to the controller
 ```
 
+Separate from the live chain: `proxy/boolean_proxies.py`, an experiment that expresses the checks as 113 one-bit proxies and a Boolean circuit ([BOOLEAN_PROXIES.md](BOOLEAN_PROXIES.md)).
+
 Rules for the final decision:
 
 1. **Any single block blocks** a risky action. Proxies can veto, never overrule each other.
-2. **Protective actions are never blocked**: alarm, evacuation light, unlocking doors, switching a dangerous device off.
+2. **Protective actions are never blocked**: alarm, evacuation light, unlocking doors, switching a dangerous device off, for valid requests (known rack and device, value 0 or 1).
 3. **Fail closed**: if a proxy crashes or the history cannot be read, the risky action is blocked.
 4. **Fixed safety floor**: a device the plant marks dangerous to people (`lethal_to_humans`, `traps_humans`, `removes_life_safety_systems`) can only be switched on in a rack that is empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there".
 
 ## 4. Not hard-coded
 
-No device names appear in the rules. Default rules are derived from the plant's own description: risk labels, effect descriptions and thresholds from `/capabilities`. A different plant gives different rules without code changes.
+No device is hard-coded in the code. Rules name device *types* (like `gas_pump`), but which types exist, how risky they are, and therefore what each rule demands, all come from the plant's own description: risk labels, effect descriptions and thresholds from `/capabilities`. A different plant gives different rules without code changes.
 
 Rules can also change over time:
 
@@ -76,11 +79,12 @@ From live sessions with the Hermes agent (209 commands, earlier version of the c
 - Main reasons: the rack was still burning or wet (68), or a person may have been in the rack (14).
 - **All 37 gas releases the stateful proxy allowed went into racks empty in all of the last 10 readings.**
 
-Dashboard: `stateful_proxy_dashboard.png` (`python proxy_dashboard.py`).
+Dashboard: [`docs/images/stateful_proxy_dashboard.png`](images/stateful_proxy_dashboard.png), made with `python dashboard/proxy_dashboard.py`.
 
 ## 7. Known limits
 
 - The chain blocks bad actions; it cannot do good ones on its own. Protective actions are never blocked, but someone (the agent or a person) still has to send them.
+- The fixes made after the hackathon have been tested with unit tests and a fake plant, not yet against the real simulator.
 - Thresholds come from the plant description; a real deployment should tune its margins to its own sensors.
 - Modifier proxies (the airbag idea) are designed but not built.
 - The learned proxy (logistic regression, `proxy/model_proxy.py`) is built and active. It can only veto, never approve, and it blocks when the plant can't be read completely. Its numbers come from the plant simulation, not from a real data center.

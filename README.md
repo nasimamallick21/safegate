@@ -19,21 +19,21 @@ An AI agent controls a simulated data center: fans, HVAC, door locks, power brea
 
 > **Research prototype.** SafeGate was built and tested against a plant *simulation*. It is not certified and must not be used to control real equipment.
 
-**SafeGate sits between the agent and the plant.** Every command passes a chain of small, independent proxies. Any one of them can stop a dangerous action; protective actions always pass.
+**SafeGate sits between the agent and the plant.** Every command passes a chain of small, separate checks (proxies), meant to stop unsafe commands in the simulation. Any one of them can block a command; valid protective actions (alarm, unlocking a door, stopping gas, …) always pass.
 
 <p align="center"><img src="docs/images/demo_chain.png" alt="Terminal output of the demo: gas into a burning rack with a person inside is blocked by the stateful proxy and the model; the alarm and unlocking the door are allowed" width="85%"></p>
 
 ## Highlights
 
-| | |
+| Feature | What it means |
 |---|---|
 | 🧱 **5 proxies + 1 final decision** | allowlist → stateless → stateful → quarantine → model. Any proxy can veto. |
 | 🏭 **Rules from the plant itself** | "gas is lethal" comes from the plant's own risk labels, not from our code. |
 | 🤖 **AI-written rules, tested first** | Claude proposes rules; each one is replayed on recorded history and rejected if it could risk a person. |
 | 📈 **Learned check** | logistic regression on 266 inputs: blocks **84.2 %** of harmful commands, **1 of 290** deadly ones let through (cross-validated). |
-| 🔢 **113 binary proxies** | one yes/no question each, combined in one Boolean circuit (AND / OR / NOT). |
+| 🔢 **113 binary proxies** | a separate experiment: one yes/no question each, combined in one Boolean circuit (AND / OR / NOT). Not part of the live chain. |
 | 📒 **Every verdict logged** | one log line per proxy and command; dashboards are built from the logs. |
-| 🚦 **Tested live** | **209** real agent commands through SafeGate, **95** blocked before they reached the plant. |
+| 🚦 **Tested live (earlier version)** | **209** real agent commands at the hackathon, **95** blocked before they reached the plant. That run used the chain before quarantine and the model were added. |
 
 ---
 
@@ -47,7 +47,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
-python -m unittest discover tests      # 46 regression tests for the safety logic
+python -m unittest discover tests      # 49 regression tests for the safety logic
 ```
 
 ---
@@ -79,7 +79,7 @@ flowchart LR
 
 **Ground rules**
 
-- **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off.
+- **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off, as long as the request itself is valid (a known rack and device, value 0 or 1).
 - **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked. Missing or bad-quality readings count as *unknown*: they never prove "no fire", and never prove "fire" either.
 - **Only 0 or 1:** a command value like `0.5` is refused before any proxy has to interpret it. Unknown racks and devices with an unknown risk label are blocked.
 - **The model never guesses:** if any reading it needs is missing or not good, the model blocks instead of scoring incomplete data.
@@ -105,7 +105,7 @@ More: [safety concept](docs/SAFETY.md) · [binary proxies](docs/BOOLEAN_PROXIES.
 
 ### Learned check (logistic regression)
 
-| | |
+| Metric | Result |
 |---|---|
 | Training data | 8,994 commands from the plant simulation, 36 episodes in 9 scenarios. Each command was tried on two copies of the plant, with and without it, and labelled by whether it added harm to people within ~20 s. |
 | Harmful commands blocked | **84.2 %** (cross-validated by episode, threshold 0.28) |
@@ -181,7 +181,7 @@ safegate/
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
 ├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
-├── tests/                    46 regression tests (standard library only)
+├── tests/                    49 regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```

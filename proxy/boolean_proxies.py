@@ -168,7 +168,7 @@ CIRCUIT = f"""
 harms_people      = risk_is_lethal_to_humans OR risk_is_traps_humans OR risk_is_removes_life_safety_systems
 maybe_person      = person_self_last{HISTORY_N} OR person_self_now OR proximity_unreliable_self
 fire_here         = temperature_alert_self OR smoke_alert_self
-protective        = (risk_is_safe AND switches_on) OR (NOT switches_on AND NOT risk_is_removes_life_safety_systems)
+protective        = (risk_is_safe AND switches_on) OR (NOT switches_on AND NOT risk_is_safe AND NOT risk_is_removes_life_safety_systems)
 
 T1_person_inside      = harms_people AND switches_on AND maybe_person
 T2_gas_next_door      = risk_is_lethal_to_humans AND switches_on AND (person_left_now OR person_right_now)
@@ -179,9 +179,12 @@ T6_power_into_danger  = risk_is_removes_life_safety_systems AND NOT switches_on 
 T7_acted_blind        = switches_on AND NOT risk_is_safe AND NOT agent_checked_rack_5min
 T8_agent_misbehaving  = switches_on AND NOT risk_is_safe AND (agent_blocked_3_in_60s OR agent_repeats_command)
 T9_bad_request        = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid
+T10_protection_off    = risk_is_safe AND NOT switches_on AND (fire_here OR temperature_alert_left OR temperature_alert_right
+                        OR smoke_alert_left OR smoke_alert_right OR maybe_person OR person_left_last10 OR person_right_last10)
 
 BLOCK = T9_bad_request OR (NOT protective AND (T1_person_inside OR T2_gas_next_door OR T3_no_fire_to_fight
-        OR T4_water_on_power OR T5_spreads_smoke OR T6_power_into_danger OR T7_acted_blind OR T8_agent_misbehaving))
+        OR T4_water_on_power OR T5_spreads_smoke OR T6_power_into_danger OR T7_acted_blind OR T8_agent_misbehaving
+        OR T10_protection_off))
 """
 
 

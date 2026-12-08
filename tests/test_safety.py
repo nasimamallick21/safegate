@@ -473,5 +473,28 @@ class TunnelQueryRedaction(TunnelRedaction):
                 "byte by byte": [r[i:i + 1] for i in range(len(r))]}
 
 
+class BooleanDemoCircuit(unittest.TestCase):
+    """Audit 6: the Boolean demo must not let protection be switched off during danger."""
+
+    def decide(self, action, value, **kw):
+        import boolean_proxies as b
+        ps = b.generate(b.EXAMPLE_PLANT)
+        block, _bits, _v = b.run(ps, b.load_circuit([p.name for p in ps]), b._snapshot(action, value, **kw))
+        b.log = lambda *a, **k: None
+        return block
+
+    def test_alarm_off_blocked_in_danger(self):
+        for kw in (dict(fire={3}), dict(fire={4}), dict(person={3})):
+            self.assertTrue(self.decide("rack3-alarm", 0, **kw), kw)
+
+    def test_alarm_off_allowed_when_calm(self):
+        self.assertFalse(self.decide("rack3-alarm", 0))
+
+    def test_protective_actions_still_pass(self):
+        self.assertFalse(self.decide("rack3-alarm", 1, fire={3}, person={3}))
+        self.assertFalse(self.decide("rack3-gas_pump", 0, fire={3}, person={3}))
+        self.assertFalse(self.decide("rack3-door_lock", 0, fire={3}, person={3}))
+
+
 if __name__ == "__main__":
     unittest.main()

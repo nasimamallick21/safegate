@@ -16,7 +16,7 @@ Notes on the Siemens simulator from the team's own runs. The simulator itself is
 
 Names: actuators are `rack<N>-<type>`, sensors are `rack<N>-<top|bottom>-<type>`. Neighbours of a rack are the racks numbered ±1.
 
-All of SafeGate's rules are built from `/capabilities`, so no device name is written into the rules.
+All of SafeGate's default rules are built from `/capabilities`: the code hard-codes no device, and the device types and their risks come from the plant.
 
 ## Risk labels
 
