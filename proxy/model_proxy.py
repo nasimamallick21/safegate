@@ -177,7 +177,7 @@ def live_raw(controller, rack, act, val, num_racks=None):
                 raw[f"{s}_{p}_{sensor}"] = readings.get(name)
                 q = quality.get(name, {})
                 status = q.get("status") if isinstance(q, dict) else q
-                if readings.get(name) is None or (status or "good") != "good":
+                if readings.get(name) is None or status != "good":     # absent quality = unknown
                     raise IncompleteTelemetry(f"{name} missing or not good ({status})")
                 raw[f"{s}_{p}_{sensor}_q"] = "good"
             try:

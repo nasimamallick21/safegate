@@ -47,7 +47,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
-python -m unittest discover tests      # 33 regression tests for the safety logic
+python -m unittest discover tests      # 40 regression tests for the safety logic
 ```
 
 ---
@@ -84,7 +84,7 @@ flowchart LR
 - **Only 0 or 1:** a command value like `0.5` is refused before any proxy has to interpret it. Unknown racks and devices with an unknown risk label are blocked.
 - **The model never guesses:** if any reading it needs is missing or not good, the model blocks instead of scoring incomplete data.
 - **The AI can't loosen the floors:** a proposed rule that would add conditions to a protective action, or restore power to a burning, wet or unknown rack, is rejected; the fixed floors apply whatever the rules say.
-- **Off is not automatically safe:** switching an alarm off, or turning a rack's power back on, needs a rule; without one it is blocked. Power only comes back to a rack that is not burning or wet.
+- **Off is not automatically safe:** switching an alarm off, or turning a rack's power back on, needs a rule; without one it is blocked. Power only comes back to a rack confirmed not burning **and** not wet; this is a fixed floor no rule can loosen.
 - **No repeated commands:** if the controller doesn't answer a command in time, SafeGate reports it as failed instead of sending it a second time.
 - **Safety floor:** anything the plant marks dangerous to people needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there". The AI rule writer cannot loosen this.
 - **Opens no port:** SafeGate connects outward to the agent's tunnel and to the controller.
@@ -134,7 +134,7 @@ python dashboard/proxy_dashboard.py   # after a run: dashboard picture from the 
 streamlit run dashboard/dashboard.py  # live view
 ```
 
-On the agent side, `tunnel/tunnel_5000.py` prints only the first line of each request (`TUNNEL_DEBUG=1` for full traffic, with credentials hidden) and listens on `TUNNEL_BIND` (default `0.0.0.0`; set it to one interface on a shared network).
+On the agent side, `tunnel/tunnel_5000.py` prints only the first line of each request (`TUNNEL_DEBUG=1` for full traffic, with credentials hidden) and listens on `TUNNEL_BIND` (default `0.0.0.0`; set it to one interface on a shared network). It accepts only two peers: SafeGate from `PROXY_IP` (required) and the agent from `AGENT_IPS` (default: this machine); every other connection is refused. This is address-based only, not authentication: on an untrusted network, put the link behind a VPN or TLS with client certificates.
 
 Run everything from the repository root: `rules.json` and the logs are read from the folder you start in (override the rules file with `SAFEGATE_RULES`). Every command, test mode and troubleshooting tip is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
 
@@ -181,7 +181,7 @@ safegate/
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
 ├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
-├── tests/                    33 regression tests (standard library only)
+├── tests/                    40 regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```

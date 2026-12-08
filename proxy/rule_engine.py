@@ -169,10 +169,14 @@ def decide(name, value, view, rule_set, risks):
         if not ok:
             return False, f"safety floor ({risk}): {why}"
     if not on and risk != "safe" and risk not in OFF_IS_SAFE:   # e.g. power back on
-        f = view.fire(rack)
-        if f is not False:                                       # fixed floor, rules can't loosen it
+        f = view.fire(rack)                                      # fixed floor, rules can't loosen it
+        if f is not False:
             return False, (f"safety floor: rack{rack} " + ("is burning" if f else "fire history unknown")
                            + f", {kind} stays as it is")
+        h = view.highest(rack, "humidity")                       # unknown humidity = maybe wet
+        if h is None or h >= WET_HUMIDITY:
+            return False, (f"safety floor: rack{rack} " + (f"is wet (humidity {h})" if h is not None
+                           else "humidity unknown") + f", {kind} stays as it is")
 
     when = "on" if on else "off"
     rule = next((r for r in rule_set.get("rules", [])

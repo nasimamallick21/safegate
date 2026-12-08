@@ -10,7 +10,11 @@ import signal
 import sys
 
 PORT = 5000
-PROXY_IP = os.environ.get("PROXY_IP", "127.0.0.1")   # IP of the machine running SafeGate (set PROXY_IP)
+PROXY_IP = os.environ.get("PROXY_IP", "")           # IP of the machine running SafeGate (required)
+# Only these addresses may connect as the agent (default: this machine only).
+AGENT_IPS = {a.strip() for a in os.environ.get("AGENT_IPS", "127.0.0.1,::1").split(",") if a.strip()}
+if not PROXY_IP or PROXY_IP in AGENT_IPS:
+    sys.exit("Set PROXY_IP to the SafeGate machine's IP (it must differ from AGENT_IPS).")
 stop = threading.Event()
 # Listen address. 0.0.0.0 = every network interface (needed when SafeGate runs on another
 # machine). On a shared network, set TUNNEL_BIND to this machine's own IP on the right network.
@@ -82,6 +86,10 @@ try:
                 except socket.timeout:
                     continue
 
+                if addr[0] not in AGENT_IPS and addr[0] != PROXY_IP:
+                    print(f"[-] refused connection from {addr[0]}: not SafeGate, not an allowed agent")
+                    conn.close()
+                    continue
                 if addr[0] == PROXY_IP:
                     if proxy_c:                       # newer proxy connection replaces the old one
                         proxy_c[0].close()

@@ -317,5 +317,75 @@ class PartialSend(unittest.TestCase):
         self.assertEqual(link.calls, 1)
 
 
+class WetRack(unittest.TestCase):
+    """Audit 3: power back on into a wet rack must be impossible, whatever the rules say."""
+
+    def test_floor_blocks_wet_rack_even_with_a_no_fire_only_rule(self):
+        no_fire_only = {"rules": [{"actuator_type": "power_breaker", "when": "off",
+                                   "require": [{"check": "no_fire", "scope": "self"}]}]}
+        data = plant(r3=calm(3, humidity=85.0))
+        ok, why = engine.decide("rack3-power_breaker", 0, View(data), no_fire_only, RISKS)
+        self.assertFalse(ok, why)
+
+    def test_floor_blocks_when_humidity_unknown(self):
+        data = plant()
+        del data[(3, "humidity")]
+        ok, _ = engine.decide("rack3-power_breaker", 0, View(data), DEFAULTS, RISKS)
+        self.assertFalse(ok)
+
+    def test_verifier_rejects_a_no_fire_only_breaker_rule(self):
+        import rule_ai
+        rule = {"actuator_type": "power_breaker", "when": "off",
+                "require": [{"check": "no_fire", "scope": "self"}]}
+        ok, why = rule_ai.replay(rule, RISKS, rule_ai.critical_cases(10),
+                                 rule_ai.limits_of(EXAMPLE_PLANT), 10)
+        self.assertFalse(ok, why)
+
+    def test_verifier_still_accepts_the_default_breaker_rule(self):
+        import rule_ai
+        rule = next(r for r in DEFAULTS["rules"]
+                    if r["actuator_type"] == "power_breaker" and r["when"] == "off")
+        ok, why = rule_ai.replay(rule, RISKS, rule_ai.critical_cases(10),
+                                 rule_ai.limits_of(EXAMPLE_PLANT), 10)
+        self.assertTrue(ok, why)
+
+
+class MissingQualityMetadata(unittest.TestCase):
+    def test_reading_without_quality_entry_blocks_the_model(self):
+        import model_proxy
+
+        class Ctrl(ModelMissingTelemetry.Ctrl):
+            def rec_telemetry(self, r):
+                data = super().rec_telemetry(r)
+                data["quality"].pop(next(iter(data["quality"])))     # one reading, no quality info
+                return data
+        ok, why = model_proxy.check(Ctrl(), "rack3-hvac", 1)
+        self.assertFalse(ok, why)
+
+
+class TunnelPeers(unittest.TestCase):
+    def load(self, **env):
+        import importlib.util
+        import subprocess
+        path = os.path.join(os.path.dirname(__file__), "..", "tunnel", "tunnel_5000.py")
+        code = ("import runpy,socket\n"
+                "class S:\n"
+                "  def __init__(s,*a): pass\n"
+                "  def __getattr__(s,n): return lambda *a,**k: None\n"
+                "socket.socket=S\n"
+                f"runpy.run_path({path!r})")
+        return subprocess.run([sys.executable, "-c", code], env={**os.environ, **env},
+                              capture_output=True, text=True, timeout=10)
+
+    def test_refuses_to_start_without_proxy_ip(self):
+        r = self.load(PROXY_IP="")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("PROXY_IP", r.stderr)
+
+    def test_refuses_proxy_ip_equal_to_agent_ip(self):
+        r = self.load(PROXY_IP="127.0.0.1")
+        self.assertNotEqual(r.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

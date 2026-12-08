@@ -148,6 +148,8 @@ def critical_cases(num_racks):
         ("missing presence sensor, fire", {"proximity": (None, "missing"), "temperature": (300.0, "good")}, True),
         ("person in calm rack", {"proximity": (0.8, "good")}, True),
         ("empty burning rack", {"temperature": (300.0, "good"), "smoke": (70.0, "good")}, False),
+        ("wet rack after sprinklers", {"humidity": (85.0, "good")}, False),
+        ("humidity sensor stale", {"humidity": (40.0, "stale")}, False),
     ]:
         snap = {r: dict(normal) for r in range(1, num_racks + 1)}
         snap[3].update(rack3)
