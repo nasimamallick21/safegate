@@ -1,7 +1,8 @@
 """
 demo.py - for recording the demo video when the VMs are not available.
 
-Part 1  REPLAY of the real live run (safegate_log.jsonl, 28 Nov, real Hermes agent commands)
+Part 1  REPLAY of the real live run (safegate_log.jsonl, 28 Nov, real Hermes agent commands;
+        the log is private, so this part is skipped when the file is missing)
 Part 2  the CURRENT proxy chain on a test plant (no VM needed)
 
     python demo.py            both parts
@@ -13,6 +14,7 @@ import json, os, sys, time
 os.system("")                                   # turn on colours in the Windows terminal
 R, G, Y, B, DIM, END = "\033[91m", "\033[92m", "\033[93m", "\033[1m", "\033[2m", "\033[0m"
 W = 12
+LIVE_LOG = os.getenv("SAFEGATE_LIVE_LOG", "safegate_log.jsonl")   # private, git-ignored
 
 
 def line(layer, ok, text):
@@ -28,7 +30,12 @@ def banner(t):
 
 def replay(delay=0.12):
     banner("REPLAY of our live run  ·  28 Nov  ·  real Hermes agent commands")
-    rows = [json.loads(l) for l in open("safegate_log.jsonl", encoding="utf-8") if l.strip()]
+    if not os.path.exists(LIVE_LOG):
+        print(f"{DIM}  {LIVE_LOG} not found: the live-run log is kept private and is not in the repo.\n"
+              f"  The results of that run are in docs/images/stateful_proxy_dashboard.png.\n"
+              f"  Skipping the replay; run  python proxy/demo.py chain  for the full chain.{END}\n")
+        return
+    rows = [json.loads(l) for l in open(LIVE_LOG, encoding="utf-8") if l.strip()]
     blocked = 0
     for e in rows:
         layer = {"history": "stateful", "rules": "stateless", "rules+history": "stateful"}.get(e.get("decided_by"), "rules")

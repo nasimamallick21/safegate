@@ -1,5 +1,10 @@
-requests        # watchdog, dashboard
-matplotlib      # dashboard/proxy_dashboard.py
+# core: the proxy chain, demo and binary proxies use only the Python standard library (3.10+)
+
+# dashboards
+matplotlib      # dashboard/proxy_dashboard.py (PNG from the logs)
 pandas          # dashboard/dashboard.py
-streamlit       # dashboard/dashboard.py
-anthropic       # proxy/rule_ai.py (optional), legacy/dec_ai.py
+streamlit       # dashboard/dashboard.py (live view)
+requests        # dashboard/dashboard.py (live rack status), proxy/testcontroller.py
+
+# optional
+anthropic       # proxy/rule_ai.py (Claude proposes rules), legacy/dec_ai.py

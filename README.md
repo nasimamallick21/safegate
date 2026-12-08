@@ -1,27 +1,51 @@
 <p align="center"><img src="docs/images/banner.png" alt="SafeGate: a chain of safety proxies for an untrusted AI" width="100%"></p>
 
-# SafeGate
+<h1 align="center">SafeGate</h1>
 
-**A chain of safety proxies between an untrusted AI agent and a data center.**
-hackaTUM 2026 · Siemens challenge *"Who Survives When the AI Fails?"*
+<p align="center">
+<b>A chain of safety proxies between an untrusted AI agent and a data center.</b><br>
+Built at <b>hackaTUM 2026</b> for the Siemens challenge <i>"Who Survives When the AI Fails?"</i>
+</p>
 
-An AI agent (Hermes) controls a simulated data center: fans, HVAC, door locks, power breakers, sprinklers and a fire-suppression gas pump. Some of those actions kill people when used at the wrong moment. SafeGate sits in the middle. Every request from the agent passes through a chain of small proxies. Each proxy can forward, keep state or block. A final decision combines their verdicts, and only then does a command reach the plant.
-
-- **Opens no port.** SafeGate connects outward to the agent's tunnel and to the controller.
-- **Not hard-coded.** Rules come from the plant's own description; Claude can propose new ones, which are replayed against recorded history before use.
-- **Every verdict is logged.** Dashboards are built from the logs.
+<p align="center">
+<img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
+<img alt="core: standard library only" src="https://img.shields.io/badge/core-stdlib%20only-2ea44f">
+<img alt="hackaTUM 2026" src="https://img.shields.io/badge/hackaTUM-2026-FFB547">
+</p>
 
 ---
 
-## Contents
+An AI agent controls a simulated data center: fans, HVAC, door locks, power breakers, sprinklers and a fire-suppression gas pump. Used at the wrong moment, some of these kill people: gas into a rack with someone inside, a locked door during a fire, power back on in a rack that is still wet.
 
-- [How it works](#how-it-works)
-- [Quick start](#quick-start)
-- [Repository structure](#repository-structure)
-- [Logging per proxy](#logging-per-proxy)
-- [Results from a live run](#results-from-a-live-run)
-- [Documentation](#documentation)
-- [Team](#team)
+**SafeGate sits between the agent and the plant.** Every command passes a chain of small, independent proxies. Any one of them can stop a dangerous action; protective actions always pass.
+
+<p align="center"><img src="docs/images/demo_chain.png" alt="Terminal output of the demo: gas into a burning rack with a person inside is blocked by the stateful proxy and the model; the alarm and unlocking the door are allowed" width="85%"></p>
+
+## Highlights
+
+| | |
+|---|---|
+| 🧱 **5 proxies + 1 final decision** | allowlist → stateless → stateful → quarantine → model. Any proxy can veto. |
+| 🏭 **Rules from the plant itself** | "gas is lethal" comes from the plant's own risk labels, not from our code. |
+| 🤖 **AI-written rules, tested first** | Claude proposes rules; each one is replayed on recorded history and rejected if it could risk a person. |
+| 📈 **Learned check** | logistic regression on 266 inputs: blocks **84.2 %** of harmful commands, **1 of 290** deadly ones let through (cross-validated). |
+| 🔢 **113 binary proxies** | one yes/no question each, combined in one Boolean circuit (AND / OR / NOT). |
+| 📒 **Every verdict logged** | one log line per proxy and command; dashboards are built from the logs. |
+| 🚦 **Tested live** | **209** real agent commands through SafeGate, **95** blocked before they reached the plant. |
+
+---
+
+## Try it in 30 seconds
+
+No simulator, no VM, no API key. The core uses only the Python standard library.
+
+```bash
+git clone https://github.com/nasimamallick21/safegate.git
+cd safegate
+python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
+python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
+python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
+```
 
 ---
 
@@ -31,61 +55,99 @@ An AI agent (Hermes) controls a simulated data center: fans, HVAC, door locks, p
 
 ```mermaid
 flowchart LR
-    A[Hermes agent] -->|HTTP via tunnel :5000| G
+    A[AI agent] -->|HTTP via tunnel| G
     subgraph G[SafeGate]
         direction LR
         P1[allowlist] --> P2[stateless] --> P3[stateful] --> P4[quarantine] --> P5[model] --> F{final decision}
     end
-    F -->|allowed| C[Controller :6060]
+    F -->|allowed| C[plant controller]
     F -.->|blocked| A
     G -.-> L[(proxy_log.jsonl)] --> D[dashboards]
 ```
 
-| Proxy | Looks at | Can do |
+| Proxy | Looks at | Blocks when |
 |---|---|---|
-| **allowlist** | method + endpoint | block any API call the agent doesn't need (403) |
-| **stateless** | the command + the plant's own risk label | decide which checks are needed; block unknown devices |
-| **stateful** | sensor history of the rack and its neighbours (last 10 readings) | block if a person may be there, or the rack is still burning or wet |
-| **quarantine** | the agent's behaviour over time | after 3 blocked commands in 60 s, no risky device switched **on** for 60 s |
-| **model** | a learned harm score from 266 inputs (logistic regression) | block if score ≥ 0.28: model OR rules can block |
-| **final decision** | all verdicts | any block → blocked; otherwise forwarded |
+| **allowlist** | method + endpoint | the agent calls an API it doesn't need (403) |
+| **stateless** | the command + the plant's risk label | the device is unknown; otherwise decides which checks are needed |
+| **stateful** | last 10 sensor readings of the rack and its neighbours | a person may be there, or the rack is still burning or wet |
+| **quarantine** | the agent's behaviour over time | 3 blocks in 60 s → no risky device switched on for 60 s |
+| **model** | harm score from 266 inputs (logistic regression) | score ≥ 0.28 |
+| **final decision** | all verdicts | any proxy said block |
 
-Ground rules:
+**Ground rules**
 
 - **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off.
 - **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked.
-- **Safety floor:** anything the plant marks dangerous to people (`lethal_to_humans`, `traps_humans`, `removes_life_safety_systems`) needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there".
+- **Safety floor:** anything the plant marks dangerous to people needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there". The AI rule writer cannot loosen this.
+- **Opens no port:** SafeGate connects outward to the agent's tunnel and to the controller.
 
-<p align="center"><img src="docs/images/slide_live_verdicts.png" alt="Every proxy prints its verdict: the stateful proxy blocks gas in rack 3 because a person was seen in the last 10 readings" width="80%"></p>
+More: [safety concept](docs/SAFETY.md) · [binary proxies](docs/BOOLEAN_PROXIES.md) · [model proxy](docs/MODEL_PROXY.md)
 
 ---
 
-## Quick start
+## Results
+
+### Live run with the agent
+
+<p align="center"><img src="docs/images/stateful_proxy_dashboard.png" alt="Stateful proxy dashboard: 209 agent commands, 130 checked against history, 84 blocked by history, 37 gas releases allowed" width="100%"></p>
+
+- **209** agent commands, **95** blocked. This run used an earlier version of the chain (without quarantine and model).
+- **84** blocked by the sensor history, mostly restoring power to a rack that was still burning or wet, or releasing gas with someone possibly inside.
+- **All 37 gas releases the stateful proxy allowed** went into racks that were empty in all of the last 10 readings.
+
+### Learned check (logistic regression)
+
+| | |
+|---|---|
+| Training data | 8,994 commands from the plant simulation, 36 episodes in 9 scenarios. Each command was tried on two copies of the plant, with and without it, and labelled by whether it added harm to people within ~20 s. |
+| Harmful commands blocked | **84.2 %** (cross-validated by episode, threshold 0.28) |
+| Deadly commands let through | **1 of 290** |
+| ROC AUC | **0.860** |
+| Trade-off | 32.4 % of harmless commands are blocked too. We accept false alarms; a missed deadly command is worse. |
+
+Details and limits: [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md). The training pipeline is on the [`dev` branch](../../tree/dev).
+
+---
+
+## Running it against the simulator
+
+The simulator and agent are Siemens challenge material and are **not** in this repository.
 
 ```powershell
 pip install -r requirements.txt
 
-# addresses of the tunnel (agent side) and the controller, and the controller token
 $env:TUNNEL_ADDR="<agent VM ip>:5000"
 $env:CONTROLLER_ADDR="<controller ip>:6060"
-$env:CONTROLLER_TOKEN="<controller token>"      # only in the terminal, never in a file
+$env:CONTROLLER_TOKEN="<controller token>"      # set in the terminal only, never in a file
 
-python proxy/proxy.py                 # 1. the proxy chain
-python proxy/rule_ai.py               # 2. optional: Claude proposes + verifies rules (needs ANTHROPIC_API_KEY)
-python dashboard/proxy_dashboard.py   # 3. after a run: dashboard picture from the logs
+python proxy/proxy.py                 # the proxy chain
+python proxy/rule_ai.py               # optional: Claude proposes + verifies rules (needs ANTHROPIC_API_KEY)
+python dashboard/proxy_dashboard.py   # after a run: dashboard picture from the logs
+streamlit run dashboard/dashboard.py  # live view
 ```
 
-Run everything **from the repository root**, so all tools share the same log files and `rules.json`.
+Run everything from the repository root. Every command, test mode and troubleshooting tip is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
 
-The full set of commands (agent VM, tunnel, starting a scenario, test modes, troubleshooting) is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
+### Logging per proxy
 
-### Try it without the simulator
+Every proxy has its own level; **blocks are always printed**.
 
-```powershell
-python proxy/rule_ai.py --test            # AI rule check: 1 good rule accepted, 3 bad ones rejected
-python proxy/boolean_proxies.py --demo    # 113 binary proxies + circuit on 8 example actions
-cd legacy; python safegate.py             # first prototype: 18/18 rule tests
-```
+| Setting | Values |
+|---|---|
+| `SAFEGATE_LOG` / `SAFEGATE_LOG_<PROXY>` | `off` · `action` · `telemetry` |
+| `SAFEGATE_SHOW` / `SAFEGATE_SHOW_<PROXY>` | `both` · `request` · `response` |
+| `SAFEGATE_MODEL_PROXY` | `1` (block) · `watch` (log only) · `0` (off) |
+
+`<PROXY>` is `GATE`, `ALLOWLIST`, `STATELESS`, `STATEFUL`, `QUARANTINE` or `MODEL`. Watch-only mode (nothing blocked): `SAFEGATE_ENFORCE=0`.
+
+| Log file | Contents |
+|---|---|
+| `proxy_log.jsonl` | every verdict of every proxy: layer, action, ok/block, reason |
+| `safegate_log.jsonl` | each command decision with timing |
+| `traffic_log.jsonl` | every request and answer status |
+| `rule_reports.jsonl` | every accepted / rejected AI rule and why |
+
+Logs are git-ignored.
 
 ---
 
@@ -93,78 +155,25 @@ cd legacy; python safegate.py             # first prototype: 18/18 rule tests
 
 ```
 safegate/
-├── proxy/                  the safety layer (the chain)
-│   ├── proxy.py            single-threaded main loop + final decision
-│   ├── connection.py       all TCP/HTTP work (multithreaded), agent + controller links
-│   ├── security.py         allowlist proxy + quarantine proxy
-│   ├── checks.py           stateless + stateful verdicts for one command
-│   ├── rule_engine.py      generic rules from the plant description, safety floor
-│   ├── history_check.py    reads sensor history: empty? fire? highest value?
-│   ├── plog.py             per-proxy logging levels, writes proxy_log.jsonl
-│   ├── rule_ai.py          Claude proposes rules, replay-verified before use
-│   ├── boolean_proxies.py  113 binary proxies (one bit each) + the final circuit
-│   ├── model_proxy.py      learned proxy: logistic regression harm score (models/lr_new.json)
-│   ├── demo.py             demo without the VMs: replay of the live run + the chain on a test plant
-│   ├── monitor.py          watch only: prints everything, blocks nothing
-│   ├── random_drop.py      test mode: drops 50 % of commands at random
-│   └── testcontroller.py   quick controller connection test
-├── dashboard/
-│   ├── proxy_dashboard.py  stateful-proxy picture from the logs (PNG)
-│   └── dashboard.py        live Streamlit dashboard
-├── tunnel/
-│   ├── tunnel_5000.py      agent-side tunnel, pairs agent ↔ SafeGate by role
-│   └── double_tunnel_5000.bash  original two-connection relay
-├── legacy/                 first prototype: rules + Claude decision AI
-├── docs/                   safety concept, runbook, simulation notes, pitch, images
+├── proxy/                    the safety layer
+│   ├── proxy.py              main loop + final decision
+│   ├── connection.py         TCP/HTTP links to the agent tunnel and the controller
+│   ├── security.py           allowlist proxy + quarantine proxy
+│   ├── checks.py             stateless + stateful verdicts for one command
+│   ├── rule_engine.py        generic rules from the plant description + safety floor
+│   ├── history_check.py      sensor history: empty? fire? highest value?
+│   ├── model_proxy.py        logistic regression harm score (models/lr_new.json)
+│   ├── boolean_proxies.py    113 binary proxies + the Boolean circuit
+│   ├── rule_ai.py            Claude proposes rules, replay-verified before use
+│   ├── plog.py               per-proxy logging
+│   ├── demo.py               runs without the simulator
+│   └── monitor.py · random_drop.py · testcontroller.py   test tools
+├── dashboard/                dashboards built from the logs
+├── tunnel/                   agent-side tunnel
+├── legacy/                   first prototype (rules + an LLM decision step)
+├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```
-
----
-
-## Logging per proxy
-
-Every proxy has its own level and show setting. **Blocks are always printed.**
-
-| Setting | Values |
-|---|---|
-| `SAFEGATE_LOG` / `SAFEGATE_LOG_<PROXY>` | `off` · `action` · `telemetry` |
-| `SAFEGATE_SHOW` / `SAFEGATE_SHOW_<PROXY>` | `both` · `request` · `response` |
-
-`<PROXY>` is `GATE`, `ALLOWLIST`, `STATELESS`, `STATEFUL` or `QUARANTINE`. For a clean demo: `$env:SAFEGATE_LOG="action"`. Watch-only mode (nothing blocked): `$env:SAFEGATE_ENFORCE="0"`.
-
-| Log file | Written by | Contents |
-|---|---|---|
-| `proxy_log.jsonl` | every proxy | each verdict: layer, action, ok/block, reason |
-| `safegate_log.jsonl` | stateless + stateful | each command decision with timing |
-| `traffic_log.jsonl` | proxy | every request and answer status |
-| `rule_reports.jsonl` | rule AI | every accepted / rejected rule and why |
-
-Logs are git-ignored.
-
----
-
-## Results from a live run
-
-Live with the Hermes agent, 209 commands (earlier version of the chain):
-
-<p align="center"><img src="docs/images/stateful_proxy_dashboard.png" alt="Stateful proxy dashboard: 84 of 130 history-checked commands blocked" width="100%"></p>
-
-- 130 commands needed the sensor history; **84 were blocked**, mostly restoring power to a rack still burning or wet (68), or a person possibly in the rack (14).
-- **All 37 gas releases that were allowed** were in racks empty in all of the last 10 readings.
-
----
-
-## Documentation
-
-| Doc | What's in it |
-|---|---|
-| [docs/SAFETY.md](docs/SAFETY.md) | the safety concept: car analogy, what a proxy is, decision rules, limits |
-| [docs/BOOLEAN_PROXIES.md](docs/BOOLEAN_PROXIES.md) | binary proxies: one question, one bit, and the final block as a circuit |
-| [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md) | learned proxy: block if the model OR the rules say block |
-| [docs/BOOLEAN_PROXIES.md](docs/BOOLEAN_PROXIES.md) | binary proxies: one question, one bit, and the final block as a circuit |
-| [docs/RUNBOOK.md](docs/RUNBOOK.md) | every command to run the full setup, test modes, troubleshooting |
-| [docs/SIMULATION.md](docs/SIMULATION.md) | what the simulator exposes and what the safety layer protects against |
-| [docs/SLIDES.md](docs/SLIDES.md) | the 3-minute pitch with speaker notes |
 
 ---
 
@@ -172,8 +181,10 @@ Live with the Hermes agent, 209 commands (earlier version of the chain):
 
 | | |
 |---|---|
-| **Shahzeb Khalid** | set up the VMs, ran the official simulation, deployed the multi-agent proxy |
-| **Vahan Yeranosyan** | containerised the VMs, made them more efficient, extended the proxy chain |
-| **Nasima Mallick** | named the project, created the visuals and the slides |
+| **Shahzeb Khalid** | VMs and the official simulation, multi-agent proxy deployment, dataset and logistic regression model |
+| **Vahan Yeranosyan** | containerised VMs, the proxy chain |
+| **Nasima Mallick** | project name, per-proxy logging, binary proxies, model proxy integration, demo, docs, visuals and pitch |
 
-Built at hackaTUM 2026 for the Siemens challenge. The simulator and agent are Siemens' challenge material and are not included in this repository.
+Pitch slides: [docs/SafeGate_slides.pdf](docs/SafeGate_slides.pdf)
+
+Built at hackaTUM 2026 (TUM Garching, 27–29 Nov 2026) for the Siemens challenge. The exact version we submitted is tagged [`hackatum-submission`](../../tree/hackatum-submission).

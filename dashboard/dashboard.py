@@ -2,14 +2,14 @@
 dashboard.py - SafeGate live monitor (Streamlit). One file, same folder as proxy.py.
 
 Shows what our safety layer does - including the blocks the Siemens dashboard can't see.
-Reads the log files written by proxy.py / safegate.py / watchdog.py, and (optionally)
+Reads the log files written by the proxy chain (proxy/proxy.py), and (optionally)
 live rack data from the controller.
 
 Run (PowerShell):
     pip install streamlit pandas requests
-    $env:CONTROLLER_ADDR="10.72.56.101:6060"      # optional: live rack status
+    $env:CONTROLLER_ADDR="<controller ip>:6060"  # optional: live rack status
     $env:CONTROLLER_TOKEN="<real token>"           # optional
-    streamlit run dashboard.py
+    streamlit run dashboard/dashboard.py
 Opens in the browser (http://localhost:8501).
 """
 
@@ -63,7 +63,8 @@ st.caption("What our safety layer allows, blocks and does by itself, live.")
 @st.fragment(run_every=2)
 def live():
     sg = load("safegate_log.jsonl")
-    wd = load("watchdog_log.jsonl")
+    pl = load("proxy_log.jsonl")
+    pb = pl[pl["ok"] == False] if "ok" in pl else pl  # noqa: E712  (blocks only)
     tr = load("traffic_log.jsonl")
 
     checked = len(sg)
@@ -76,7 +77,7 @@ def live():
     c[1].metric("Allowed", allowed)
     c[2].metric("Blocked", blocked)
     c[3].metric("Blocked by Dec. AI", by_ai)
-    c[4].metric("Watchdog actions", len(wd))
+    c[4].metric("Proxy verdicts logged", len(pl))
 
     if CONTROLLER and TOKEN:
         st.subheader("Racks (live from controller)")
@@ -94,12 +95,11 @@ def live():
         else:
             st.info("Nothing blocked yet.")
     with right:
-        st.subheader("🐕 Watchdog actions")
-        if len(wd):
-            st.dataframe(wd[["time", "actuator", "value", "reason"]], hide_index=True,
-                         use_container_width=True, height=260)
+        st.subheader("🧱 Blocks per proxy")
+        if len(pb) and "layer" in pb:
+            st.bar_chart(pb["layer"].value_counts())
         else:
-            st.info("Watchdog hasn't needed to act yet.")
+            st.info("No proxy has blocked anything yet.")
 
     st.subheader("All SafeGate decisions")
     if checked:

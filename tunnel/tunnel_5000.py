@@ -5,7 +5,7 @@ import signal
 import sys
 
 PORT = 5000
-PROXY_IP = os.environ.get("PROXY_IP", "10.72.56.87")   # SafeGate proxy (Nasima's laptop)
+PROXY_IP = os.environ.get("PROXY_IP", "127.0.0.1")   # IP of the machine running SafeGate (set PROXY_IP)
 stop = threading.Event()
 
 def shutdown_handler(sig, frame):

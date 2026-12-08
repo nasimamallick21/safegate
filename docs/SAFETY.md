@@ -74,7 +74,7 @@ From live sessions with the Hermes agent (209 commands, earlier version of the c
 
 - 130 commands needed the sensor history; **84 of them were blocked**.
 - Main reasons: the rack was still burning or wet (68), or a person may have been in the rack (14).
-- **37 gas releases were allowed, every one in a rack empty for all of the last 10 readings.**
+- **All 37 gas releases the stateful proxy allowed went into racks empty in all of the last 10 readings.**
 
 Dashboard: `stateful_proxy_dashboard.png` (`python proxy_dashboard.py`).
 

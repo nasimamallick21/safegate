@@ -5,7 +5,7 @@ Checks that connection.py can talk to the controller (6060 or 9000),
 without needing the agent or the 5000 tunnel.
 
 Run (PowerShell):
-    $env:CONTROLLER_ADDR="10.72.56.101:6060"
+    $env:CONTROLLER_ADDR="<controller ip>:6060"
     $env:CONTROLLER_TOKEN="<real token>"
     python testcontroller.py
 """
