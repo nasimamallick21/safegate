@@ -22,6 +22,8 @@ SECRET_HEADER = re.compile(r"^\s*(authorization|proxy-authorization|cookie|set-c
 SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"
                           r'|("(?:token|access_token|api_key|password|secret)"\s*:\s*)"[^"]*"')
 START_LINE = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /\S* HTTP/1\.[01]$|^HTTP/1\.[01] \d{3}\b")
+QUERY_VALUE = re.compile(r"([?&][^=&#\s]*=)[^&#\s]*")        # ?key=VALUE&key2=VALUE in any URL
+FORM_LINE = re.compile(r"^[^=&\s]+=[^&\s]*(?:&[^=&\s]+=[^&\s]*)*$")   # a form-encoded body line
 MAX_PENDING = 1 << 16          # a "line" longer than this is dropped, never printed
 
 
@@ -30,6 +32,9 @@ def redact(line):
     m = SECRET_HEADER.match(line)
     if m:
         return f"{m.group(1)}: <hidden>"
+    if FORM_LINE.match(line):                       # key=value&key=value body: hide every value
+        line = QUERY_VALUE.sub(r"\1<hidden>", "&" + line)[1:]
+    line = QUERY_VALUE.sub(r"\1<hidden>", line)    # every query value, whatever its key is called
     return SECRET_VALUE.sub(lambda v: f"{v.group(1)} <hidden>" if v.group(1) else f'{v.group(2)}"<hidden>"', line)
 
 

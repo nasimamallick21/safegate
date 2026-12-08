@@ -447,5 +447,31 @@ class TunnelRedaction(unittest.TestCase):
         self.assertIn("Content-Type: application/json", out)
 
 
+class TunnelQueryRedaction(TunnelRedaction):
+    """Audit 5: a credential in the URL or a form body must not be printed either."""
+    REQUEST = ("GET /health?token=SECRET-TOKEN-123&rack=3 HTTP/1.1\r\n"
+               "Host: x\r\nReferer: http://x/a?api_key=SECRET-TOKEN-123\r\n\r\n"
+               "POST /login?sig=SECRET-TOKEN-123 HTTP/1.1\r\n\r\n"
+               "user=a&password=SECRET-TOKEN-123\n").encode()
+
+    def test_default_mode_prints_only_the_request_line(self):
+        for name, chunks in self.splits().items():
+            self.assertEqual(self.output(chunks, False),
+                             "GET /health?token=<hidden>&rack=<hidden> HTTP/1.1\n"
+                             "POST /login?sig=<hidden> HTTP/1.1", name)
+
+    def test_debug_mode_shows_headers_hidden(self):
+        out = self.output([self.REQUEST], True)
+        self.assertIn("Referer: http://x/a?api_key=<hidden>", out)
+        self.assertIn("user=<hidden>&password=<hidden>", out)
+        self.assertIn("Host: x", out)
+
+    def splits(self):
+        r = self.REQUEST
+        cut = r.index(b"TOKEN")
+        return {"one chunk": [r], "token cut in half": [r[:cut], r[cut:]],
+                "byte by byte": [r[i:i + 1] for i in range(len(r))]}
+
+
 if __name__ == "__main__":
     unittest.main()

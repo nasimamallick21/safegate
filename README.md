@@ -47,7 +47,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
-python -m unittest discover tests      # 43 regression tests for the safety logic
+python -m unittest discover tests      # 46 regression tests for the safety logic
 ```
 
 ---
@@ -134,7 +134,7 @@ python dashboard/proxy_dashboard.py   # after a run: dashboard picture from the 
 streamlit run dashboard/dashboard.py  # live view
 ```
 
-On the agent side, `tunnel/tunnel_5000.py` prints only HTTP request and status lines (`TUNNEL_DEBUG=1` prints every line; credentials are hidden either way, also when a header is split across network reads) and listens on `TUNNEL_BIND` (default `0.0.0.0`; set it to one interface on a shared network). It accepts only two peers: SafeGate from `PROXY_IP` (required) and the agent from `AGENT_IPS` (default: this machine); every other connection is refused. This is address-based only, not authentication: on an untrusted network, put the link behind a VPN or TLS with client certificates.
+On the agent side, `tunnel/tunnel_5000.py` prints only HTTP request and status lines (`TUNNEL_DEBUG=1` prints every line; credentials are hidden either way: authorization and cookie headers, Bearer/Basic values, token/password JSON fields and **every** URL query value or form value, also when a line is split across network reads) and listens on `TUNNEL_BIND` (default `0.0.0.0`; set it to one interface on a shared network). It accepts only two peers: SafeGate from `PROXY_IP` (required) and the agent from `AGENT_IPS` (default: this machine); every other connection is refused. This is address-based only, not authentication: on an untrusted network, put the link behind a VPN or TLS with client certificates.
 
 Run everything from the repository root: `rules.json` and the logs are read from the folder you start in (override the rules file with `SAFEGATE_RULES`). Every command, test mode and troubleshooting tip is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
 
@@ -181,7 +181,7 @@ safegate/
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
 ├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
-├── tests/                    43 regression tests (standard library only)
+├── tests/                    46 regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```
