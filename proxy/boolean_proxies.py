@@ -58,10 +58,30 @@ def _rack_of(ctx, scope):
 def _reading(ctx, scope, sensor):
     """(value, status) of a sensor in a scope's rack; neighbours past the edge read as calm.
     A value that is not a finite number (NaN, text, True) counts as an unreliable reading."""
-    v, st = ctx["readings"].get(_rack_of(ctx, scope), {}).get(sensor, (None, "none"))
-    if st != "none" and not _finite(v):
-        return None, "invalid"
+    rack = _rack_of(ctx, scope)
+    if not _exists(ctx, rack):
+        return None, "none"                          # past the edge of the row: nothing there
+    v, st = ctx["readings"].get(rack, {}).get(sensor, (None, "missing"))   # a real rack: missing = unknown
+    if not _finite(v):
+        return None, "invalid" if st == "good" else (st or "missing")
     return v, st
+
+
+def _exists(ctx, rack):
+    """Does this rack exist in the plant? (neighbours of the end racks do not)"""
+    racks = ctx.get("racks")
+    if racks is None:
+        racks = range(1, max(ctx["readings"]) + 1) if ctx["readings"] else ()
+    return rack in racks
+
+
+def _presence_history(ctx, scope):
+    """Presence history of a scope's rack: None (= unknown) if a real rack's history is missing or short."""
+    rack = _rack_of(ctx, scope)
+    if not _exists(ctx, rack):
+        return []
+    h = ctx["history"].get(rack, {}).get("proximity")
+    return h if isinstance(h, list) and len(h) >= HISTORY_N else None
 
 
 def _finite(v):
@@ -112,8 +132,8 @@ def generate(cap):
         P.append(BinaryProxy(f"person_{sc}_now", f"Is a person in the {sc} rack now (presence >= {floor})?",
                              lambda c, sc=sc: (_reading(c, sc, "proximity")[0] or 0) >= floor))
         P.append(BinaryProxy(f"person_{sc}_last{HISTORY_N}", f"Was a person in the {sc} rack in any of the last {HISTORY_N} readings?",
-                             lambda c, sc=sc: any(not _finite(v) or v >= floor          # unusable = maybe a person
-                                                 for v in c["history"].get(_rack_of(c, sc), {}).get("proximity", []))))
+                             lambda c, sc=sc: (lambda h: h is None or any(not _finite(v) or v >= floor  # unknown = maybe a person
+                                                                for v in h))(_presence_history(c, sc))))
 
     # E. trends over the last readings
     for s in ("temperature", "smoke"):
@@ -333,7 +353,7 @@ def _snapshot(action, value, fire=(), person=(), wet=(), smoke=(), checked=True,
         history[r] = {"proximity": [0.9 if r in person else 0.0] * HISTORY_N,
                       "temperature": [24.0 + (20 * i if burning else 0) for i in range(HISTORY_N)],
                       "smoke": [(6.0 * i if burning else 0.0) for i in range(HISTORY_N)]}
-    return {"now": now,
+    return {"now": now, "racks": list(range(1, 11)),
             "action": {"name": action, "rack": rack, "kind": action.split("-", 1)[1], "value": value,
                        "path": f"/actuator/{action}/command"},
             "readings": readings, "history": history, "actuators": {r: {} for r in range(1, 11)},

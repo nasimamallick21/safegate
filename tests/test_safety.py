@@ -953,5 +953,38 @@ class Audit12(unittest.TestCase):
             self.assertTrue(block, bad)
 
 
+class Audit13(unittest.TestCase):
+    """Boolean demo: MISSING presence data in a real rack must never look safe."""
+
+    def run_gas(self, edit):
+        import boolean_proxies as b
+        ps = b.generate(b.EXAMPLE_PLANT)
+        ctx = b._snapshot("rack3-gas_pump", 1, fire={3}, person={3})
+        edit(ctx)
+        return b.run(ps, b.load_circuit([p.name for p in ps]), ctx)[0]
+
+    def test_missing_reading_and_history(self):
+        def edit(c):
+            del c["readings"][3]["proximity"]; del c["history"][3]["proximity"]
+        self.assertTrue(self.run_gas(edit))
+
+    def test_missing_reading_only(self):
+        self.assertTrue(self.run_gas(lambda c: c["readings"][3].pop("proximity")))
+
+    def test_missing_or_short_history_only(self):
+        self.assertTrue(self.run_gas(lambda c: c["history"][3].pop("proximity")))
+        self.assertTrue(self.run_gas(lambda c: c["history"][3].__setitem__("proximity", [0.0])))
+
+    def test_whole_rack_missing_from_readings(self):
+        self.assertTrue(self.run_gas(lambda c: c["readings"].pop(3)))
+
+    def test_edge_racks_still_work(self):
+        import boolean_proxies as b
+        ps = b.generate(b.EXAMPLE_PLANT)
+        circ = b.load_circuit([p.name for p in ps])
+        self.assertFalse(b.run(ps, circ, b._snapshot("rack10-gas_pump", 1, fire={10}))[0])
+        self.assertFalse(b.run(ps, circ, b._snapshot("rack1-alarm", 1))[0])
+
+
 if __name__ == "__main__":
     unittest.main()
