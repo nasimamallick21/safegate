@@ -161,8 +161,13 @@ def live_raw(controller, rack, act, val, num_racks=None):
         import history_check
         num_racks = history_check.NUM_RACKS
     raw = {"cmd_actuator": act, "cmd_value": val, "cmd_rack": rack}
-    states = controller.get("actuators")
-    states = states.get("details") or states.get("actuators") or {}
+    try:
+        states = controller.get("actuators")
+    except Exception as e:
+        raise IncompleteTelemetry(f"actuator states unreadable ({type(e).__name__})")
+    states = (states or {}).get("details") or (states or {}).get("actuators") or {}
+    if not states:
+        raise IncompleteTelemetry("actuator states missing")
     for s, r in (("t", rack), ("l", rack - 1), ("r", rack + 1)):
         if not 1 <= r <= num_racks:
             continue                                     # no such rack (edge of the row)
@@ -184,12 +189,17 @@ def live_raw(controller, rack, act, val, num_racks=None):
                 samples = controller.ask_history(f"rack{r}-{p}-proximity", 5)
             except Exception as e:
                 raise IncompleteTelemetry(f"rack{r}-{p}-proximity history unreadable ({type(e).__name__})")
-            if len(samples) < 5 or any(smp.get("value") is None for smp in samples[-5:]):
-                raise IncompleteTelemetry(f"rack{r}-{p}-proximity history incomplete")
+            def _ok(smp):
+                q = smp.get("quality")
+                return smp.get("value") is not None and (q.get("status") if isinstance(q, dict) else q) == "good"
+            if len(samples) < 5 or not all(_ok(smp) for smp in samples[-5:]):
+                raise IncompleteTelemetry(f"rack{r}-{p}-proximity history incomplete or not good")
             for i, smp in enumerate(samples[-5:], 1):
                 raw[f"{s}_{p}_prox_h{i}"] = smp.get("value")
         for a in ACTUATORS:
             st = states.get(f"rack{r}-{a}")
+            if st is None:
+                raise IncompleteTelemetry(f"rack{r}-{a} state missing")
             if isinstance(st, dict):
                 st = st.get("commanded", st.get("value", st.get("effective")))
             raw[f"{s}_{a}_cmd"] = st
@@ -200,7 +210,11 @@ def live_raw(controller, rack, act, val, num_racks=None):
 
 def check(controller, name, value):
     """-> (allowed, reason). Fails closed for risky actions if the plant can't be read."""
-    rack_part, act = name.split("-", 1)
+    try:
+        rack_part, act = name.split("-", 1)
+        int(rack_part.replace("rack", ""))
+    except (ValueError, AttributeError):
+        return False, f"malformed command name {name!r}: blocked"
     if value not in (0, 1) or isinstance(value, bool):
         return False, f"invalid value {value!r}: only 0 or 1 accepted"
     rack, val = int(rack_part.replace("rack", "")), int(value)

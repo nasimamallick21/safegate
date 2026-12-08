@@ -25,7 +25,8 @@ import os
 HUMAN_RISKS = {"lethal_to_humans", "traps_humans", "removes_life_safety_systems"}
 CHECKS = {"empty", "fire", "no_fire", "max_below"}
 RULES_FILE = os.getenv("SAFEGATE_RULES", "rules.json")   # relative to the folder you start from
-WET_HUMIDITY = 70.0       # restoring power needs humidity below this (still wet after sprinklers)
+WET_HUMIDITY = 70.0
+POWER_OFF_KW = 0.5        # water only on a rack whose power is below this (de-energised)       # restoring power needs humidity below this (still wet after sprinklers)
 # Switching OFF a device with one of these risks makes the plant safer, so it needs no rule.
 # Every other "off" (an alarm, or the power breaker = power back on) needs an explicit rule,
 # otherwise it is blocked.
@@ -76,6 +77,9 @@ def default_rules(capabilities):
             require.append({"check": "empty", "scope": "self"})
         if "suppress" in text:
             require.append({"check": "fire", "scope": "self"})
+            if risk == "destroys_hardware" and "power" in capabilities.get("sensor_types", {}):
+                require.append({"check": "max_below", "scope": "self", "sensor": "power",
+                                "value": POWER_OFF_KW})
             why = "suppression: only for a real fire"
         elif risk in HUMAN_RISKS:
             why = "only with nobody there"
@@ -122,8 +126,10 @@ def racks_for(scope, rack, num_racks):
 
 def check_condition(cond, rack, view):
     """One fixed check on a 'view' of the plant (live history or a replayed snapshot)."""
+    if not isinstance(cond, dict) or cond.get("scope", "self") not in ("self", "neighbours"):
+        return False, f"malformed condition {cond!r}: blocked"
     for r in racks_for(cond.get("scope", "self"), rack, view.num_racks):
-        c = cond["check"]
+        c = cond.get("check")
         if c == "empty":
             ok, why = view.empty(r)
             if not ok:
@@ -136,9 +142,11 @@ def check_condition(cond, rack, view):
             if f is not False:
                 return False, f"fire in rack{r}" if f else f"rack{r}: fire history unknown"
         elif c == "max_below":
-            v = view.highest(r, cond.get("sensor"))
-            if v is None or v >= cond["value"]:
-                return False, f"rack{r} {cond['sensor']} {v} not below {cond['value']}"
+            v, limit = view.highest(r, cond.get("sensor")), cond.get("value")
+            if v is None or not isinstance(limit, (int, float)) or v >= limit:
+                return False, f"rack{r} {cond.get('sensor')} {v} not below {limit}"
+        else:                                # a check nobody implemented never counts as passed
+            return False, f"unknown check {c!r}: blocked"
     return True, ""
 
 
@@ -177,6 +185,12 @@ def decide(name, value, view, rule_set, risks):
         if h is None or h >= WET_HUMIDITY:
             return False, (f"safety floor: rack{rack} " + (f"is wet (humidity {h})" if h is not None
                            else "humidity unknown") + f", {kind} stays as it is")
+
+    if on and risk == "destroys_hardware":                   # fixed floor: no water on live power
+        p = view.highest(rack, "power")
+        if p is None or p >= POWER_OFF_KW:
+            return False, (f"safety floor: rack{rack} still energised (power {p}), cut power first"
+                           if p is not None else f"safety floor: rack{rack} power unknown")
 
     when = "on" if on else "off"
     rule = next((r for r in rule_set.get("rules", [])

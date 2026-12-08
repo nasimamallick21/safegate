@@ -53,6 +53,11 @@ def check_action(name, value, controller):
         hc.load_config(controller)
     risks = {k: (v or {}).get("risk", "unknown") for k, v in _cap.get("actuator_types", {}).items()}
     rule_set = engine.load_rules(_cap)
+    if rule_set.get("source", "").startswith("default") is False:      # a rule FILE: check it like the AI's
+        good, problems = engine.validate(rule_set, risks, set(_cap.get("sensor_types", {})) or None)
+        for p in problems:
+            log["stateless"].event(f"rule ignored ({p})")
+        rule_set = {**rule_set, "rules": good}
     try:
         allowed, reason = engine.decide(name, value, LiveView(controller), rule_set, risks)
     except Exception as e:                               # history unreadable -> safe side

@@ -47,7 +47,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
-python -m unittest discover tests      # 51 regression tests for the safety logic
+python -m unittest discover tests      # 61 regression tests for the safety logic
 ```
 
 ---
@@ -79,13 +79,16 @@ flowchart LR
 
 **Ground rules**
 
-- **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off, as long as the request itself is valid (a known rack and device, value 0 or 1).
+- **Valid protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off, as long as the request itself is valid (a known rack and device, value 0 or 1).
 - **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked. Missing or bad-quality readings count as *unknown*: they never prove "no fire", and never prove "fire" either.
 - **Only 0 or 1:** a command value like `0.5` is refused before any proxy has to interpret it. Unknown racks and devices with an unknown risk label are blocked.
 - **The model never guesses:** if any reading it needs is missing or not good, the model blocks instead of scoring incomplete data.
 - **The AI can't loosen the floors:** a proposed rule that would add conditions to a protective action, or restore power to a burning, wet or unknown rack, is rejected; the fixed floors apply whatever the rules say.
 - **Off is not automatically safe:** switching an alarm off, or turning a rack's power back on, needs a rule; without one it is blocked. Power only comes back to a rack confirmed not burning **and** not wet; this is a fixed floor no rule can loosen.
-- **No repeated commands:** if the controller doesn't answer a command in time, SafeGate reports it as failed instead of sending it a second time.
+- **No repeated commands:** if the controller doesn't answer a command in time, SafeGate does not send it again. It answers the agent with `504` and `"outcome": "unknown"`, so the agent knows to read the actuator state before retrying.
+- **No water on live power:** a sprinkler only switches on in a rack whose power is known to be off. Like the other floors, no rule can loosen this.
+- **Rules can't invent checks:** a rule file is validated when it is loaded, and a check SafeGate doesn't know never counts as passed.
+- **Logs hide credentials:** SafeGate's own prints and `traffic_log.jsonl` hide tokens, cookies and every URL query value, the same way the tunnel does.
 - **Safety floor:** anything the plant marks dangerous to people needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there". The AI rule writer cannot loosen this.
 - **Opens no port:** SafeGate connects outward to the agent's tunnel and to the controller.
 
@@ -113,7 +116,7 @@ More: [safety concept](docs/SAFETY.md) · [binary proxies](docs/BOOLEAN_PROXIES.
 | ROC AUC | **0.860** |
 | Trade-off | 32.4 % of harmless commands are blocked too. We accept false alarms; a missed deadly command is worse. |
 
-These are **simulation results**, reported by our training pipeline (on the [`dev` branch](../../tree/dev)). The training data and out-of-fold predictions are not in this repository, so the numbers can't be reproduced from `main` alone, and they say nothing about a real data center. Details and limits: [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md).
+These are **simulation results**, and somewhat optimistic: the 0.28 threshold was chosen on the same cross-validated predictions the numbers are reported on. They come from our training pipeline (on the [`dev` branch](../../tree/dev)). The training data and out-of-fold predictions are not in this repository, so the numbers can't be reproduced from `main` alone, and they say nothing about a real data center. Details and limits: [docs/MODEL_PROXY.md](docs/MODEL_PROXY.md).
 
 ---
 
@@ -181,7 +184,7 @@ safegate/
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
 ├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
-├── tests/                    51 regression tests (standard library only)
+├── tests/                    61 regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```

@@ -18,21 +18,21 @@ import os
 import re
 from datetime import datetime, timezone
 
+import redact
 from connection import agent, controller
 from proxy import describe_request, describe_answer, raw
 
 
 def show(title, msg):
     """Print a message, but hide the token."""
-    text = re.sub(r"(Authorization: Bearer )(\S{6})\S*", r"\1\2...", str(msg))
-    print(f"===== {title} =====\n{text}")
+    print(f"===== {title} =====\n{redact.text(msg)}")
 
 
 def log_traffic(action, answer):
     try:
         with open("traffic_log.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(), "method": action.method,
-                                "path": action.target, "status": answer.start_line.split(" ", 1)[-1],
+                                "path": redact.line(action.target), "status": answer.start_line.split(" ", 1)[-1],
                                 "verdict": "command (monitor)" if action.is_command() else "read"}) + "\n")
     except OSError:
         pass

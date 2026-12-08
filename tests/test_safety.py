@@ -3,6 +3,7 @@ Regression tests for the safety logic. Standard library only:
 
     python -m unittest discover tests
 """
+import json
 import os
 import queue
 import sys
@@ -261,7 +262,8 @@ class ModelMissingTelemetry(unittest.TestCase):
             self.drop = drop
 
         def get(self, path, **kw):
-            return {"details": {}}
+            import model_proxy as m
+            return {"details": {f"rack{r}-{a}": {"commanded": 0} for r in range(1, 11) for a in m.ACTUATORS}}
 
         def rec_telemetry(self, r):
             if self.drop == "rack":
@@ -277,7 +279,7 @@ class ModelMissingTelemetry(unittest.TestCase):
             return {"readings": readings, "quality": quality}
 
         def ask_history(self, sensor_id, n):
-            return [] if self.drop == "history" else [{"value": 0.0}] * n
+            return [] if self.drop == "history" else [{"value": 0.0, "quality": {"status": "good"}}] * n
 
     def test_missing_telemetry_blocks(self):
         import model_proxy
@@ -509,6 +511,89 @@ class BooleanDemoCircuit(unittest.TestCase):
         self.assertFalse(self.decide("rack3-alarm", 1, fire={3}, person={3}))
         self.assertFalse(self.decide("rack3-gas_pump", 0, fire={3}, person={3}))
         self.assertFalse(self.decide("rack3-door_lock", 0, fire={3}, person={3}))
+
+
+class Audit7(unittest.TestCase):
+    def test_unknown_check_fails_closed(self):
+        ok, why = engine.check_condition({"check": "invented_check"}, 3, View(plant()))
+        self.assertFalse(ok, why)
+        ok, _ = engine.check_condition({"check": "max_below", "sensor": "power"}, 3, View(plant()))
+        self.assertFalse(ok)                                  # no 'value'
+
+    def test_rule_file_with_unknown_check_cannot_allow(self):
+        bad = {"source": "file", "rules": [{"actuator_type": "hvac", "when": "on",
+                                            "require": [{"check": "invented_check"}]}]}
+        data = plant(r2=calm(2, smoke=99.0))
+        ok, _ = engine.decide("rack3-hvac", 1, View(data), bad, RISKS)
+        self.assertFalse(ok)
+
+    def test_timeout_after_send_says_outcome_unknown(self):
+        ctrl = connection.Controller.__new__(connection.Controller)
+        ctrl.auth = ""
+
+        class LostReply:
+            def request(self, msg, timeout=10):
+                raise ConnectionError("controller 9000 not answering (command was sent, not repeated: outcome unknown)")
+        ctrl.link = LostReply()
+        answer = ctrl.send_action(connection.HttpMessage.request("POST", "/actuator/rack3-hvac/command"))
+        self.assertEqual(answer.status, 504)
+        self.assertEqual(answer.json()["outcome"], "unknown")
+        self.assertNotIn("nothing sent", json.dumps(answer.json()))
+
+    def test_model_needs_actuator_states_and_good_history(self):
+        import model_proxy
+
+        class NoStates(ModelMissingTelemetry.Ctrl):
+            def get(self, path, **kw):
+                return {"details": {}}
+
+        class BadHistory(ModelMissingTelemetry.Ctrl):
+            def ask_history(self, sensor_id, n):
+                return [{"value": 0.0, "quality": {"status": "stale"}}] * n
+
+        class NoHistoryQuality(ModelMissingTelemetry.Ctrl):
+            def ask_history(self, sensor_id, n):
+                return [{"value": 0.0}] * n
+        for ctrl in (NoStates(), BadHistory(), NoHistoryQuality()):
+            ok, why = model_proxy.check(ctrl, "rack3-hvac", 1)
+            self.assertFalse(ok, (type(ctrl).__name__, why))
+
+    def test_model_blocks_a_malformed_name_instead_of_crashing(self):
+        import model_proxy
+        ok, why = model_proxy.check(None, "rackX-gas_pump", 1)
+        self.assertFalse(ok, why)
+
+    def test_allowlist_rejects_malformed_rack(self):
+        import security
+
+        class A:
+            method, target = "POST", "/actuator/rackX-gas_pump/command"
+        self.assertFalse(security.allowed_request(A())[0])
+        A.target = "/actuator/rack3-gas_pump/command"
+        self.assertTrue(security.allowed_request(A())[0])
+
+    def test_logs_hide_query_values_and_secrets(self):
+        import redact
+        self.assertEqual(redact.line("/sensors/readings?token=SECRET&rack_id=3"),
+                         "/sensors/readings?token=<hidden>&rack_id=<hidden>")
+        msg = "POST /x?k=SECRET HTTP/1.1\r\nAuthorization: Bearer SECRET\r\nCookie: a=SECRET\r\n\r\npassword=SECRET"
+        self.assertNotIn("SECRET", redact.text(msg))
+
+    def test_sprinkler_on_a_powered_burning_rack_is_blocked(self):
+        data = plant(r3=calm(3, temperature=250.0, power=4.5))
+        ok, why = engine.decide("rack3-sprinkler", 1, View(data), DEFAULTS, RISKS)
+        self.assertFalse(ok, why)
+        permissive = {"rules": [{"actuator_type": "sprinkler", "when": "on", "require": []}]}
+        self.assertFalse(engine.decide("rack3-sprinkler", 1, View(data), permissive, RISKS)[0])
+
+    def test_sprinkler_on_a_de_energised_burning_rack_is_allowed(self):
+        data = plant(r3=calm(3, temperature=250.0, power=0.1))
+        ok, why = engine.decide("rack3-sprinkler", 1, View(data), DEFAULTS, RISKS)
+        self.assertTrue(ok, why)
+
+    def test_boolean_demo_rejects_true_as_a_value(self):
+        self.assertTrue(BooleanDemoCircuit().decide("rack3-alarm", True))
+        self.assertIsNone(engine.command_value(True))
 
 
 if __name__ == "__main__":

@@ -313,8 +313,14 @@ class Controller:
             self.auth = action.header("Authorization")   # remember the token for our own reads
         try:
             return self.link.request(action)
-        except ConnectionError:
-            return HttpMessage.response("502 Bad Gateway", {"error": "controller unreachable - nothing sent"})
+        except ConnectionError as e:
+            if "outcome unknown" in str(e):          # sent, but no answer: it may have happened
+                return HttpMessage.response("504 Gateway Timeout", {
+                    "error": "outcome unknown: the command was sent but the controller did not answer",
+                    "advice": "read the actuator state before sending it again",
+                    "outcome": "unknown"})
+            return HttpMessage.response("502 Bad Gateway", {"error": "controller unreachable - nothing sent",
+                                                            "outcome": "not_sent"})
 
     send_telemetry = send_action                 # forwarding a telemetry read is the same
 

@@ -37,7 +37,7 @@ ALLOWED = [
     ("GET", r"/sensors/[A-Za-z0-9_\-]+/history"),
     ("GET", r"/actuators"),
     ("GET", r"/simulation/events"),
-    ("POST", r"/actuator/[A-Za-z0-9_\-]+/command"),
+    ("POST", r"/actuator/rack[1-9][0-9]*-[a-z_]+/command"),
 ]
 
 _blocked_times = deque()

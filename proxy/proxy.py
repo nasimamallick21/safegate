@@ -25,6 +25,7 @@ from checks import check_action                        # rules -> history -> all
 import checks
 import security                                        # endpoint allowlist + quarantine
 from plog import log, summary, current_action          # per-layer logging levels
+import redact                                         # hides credentials in prints and logs
 import model_proxy                                     # learned proxy (logistic regression)
 import rule_engine as engine                           # command_value, is_protective
 
@@ -39,7 +40,7 @@ def log_traffic(action, answer, verdict):
     try:
         with open("traffic_log.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(), "method": action.method,
-                                "path": action.target, "status": answer.start_line.split(" ", 1)[-1],
+                                "path": redact.line(action.target), "status": answer.start_line.split(" ", 1)[-1],
                                 "verdict": verdict}) + "\n")
     except OSError:
         pass
@@ -50,8 +51,7 @@ RAW = os.getenv("SAFEGATE_RAW", "0") == "1"           # $env:SAFEGATE_RAW="1" ->
 
 def raw(title, msg):
     if RAW:
-        text = re.sub(r"(Authorization: Bearer )(\S{6})\S*", r"\1\2...", str(msg))
-        print(f"----- {title} -----\n{text}")
+        print(f"----- {title} -----\n{redact.text(msg)}")
 
 
 def body(msg):
@@ -78,7 +78,7 @@ def describe_request(action):
         return "capabilities request"
     if path == "/health":
         return "health check"
-    return f"request: {action.method.lower()} {action.target}"
+    return f"request: {action.method.lower()} {redact.line(action.target)}"
 
 
 def describe_answer(action, result):

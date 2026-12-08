@@ -140,7 +140,8 @@ def generate(cap):
     P += [
         BinaryProxy("endpoint_allowed", "Is the request an allowed actuator command?",
                     lambda c: bool(re.fullmatch(r"/actuator/rack\d+-[a-z_]+/command", c["action"].get("path", "")))),
-        BinaryProxy("value_valid", "Is the value 0 or 1?", lambda c: c["action"]["value"] in (0, 1)),
+        BinaryProxy("value_valid", "Is the value 0 or 1?",
+                    lambda c: not isinstance(c["action"]["value"], bool) and c["action"]["value"] in (0, 1)),
         BinaryProxy("rack_valid", "Does the rack exist?", lambda c: c["action"]["rack"] in racks),
         BinaryProxy("agent_checked_rack_1min", "Did the agent read this rack's sensors in the last minute?",
                     lambda c: any(c["now"] - t <= 60 for t in c["agent"]["read"].get(c["action"]["rack"], []))),
