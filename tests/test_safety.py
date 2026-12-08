@@ -490,6 +490,21 @@ class BooleanDemoCircuit(unittest.TestCase):
     def test_alarm_off_allowed_when_calm(self):
         self.assertFalse(self.decide("rack3-alarm", 0))
 
+    def test_unknown_device_is_blocked_like_the_rule_engine(self):
+        for value in (0, 1):
+            self.assertTrue(self.decide("rack3-teleporter", value), value)
+            ok, _ = engine.decide("rack3-teleporter", value, View(plant()), DEFAULTS, RISKS)
+            self.assertFalse(ok)
+
+    def test_agrees_with_rule_engine_on_alarm_off(self):
+        cases = [(dict(fire={3}), plant(r3=calm(3, temperature=250.0))),
+                 (dict(person={3}), plant(r3=calm(3, proximity=0.9))),
+                 ({}, plant())]
+        for kw, data in cases:
+            circuit_blocks = self.decide("rack3-alarm", 0, **kw)
+            engine_allows, why = engine.decide("rack3-alarm", 0, View(data), DEFAULTS, RISKS)
+            self.assertEqual(circuit_blocks, not engine_allows, (kw, why))
+
     def test_protective_actions_still_pass(self):
         self.assertFalse(self.decide("rack3-alarm", 1, fire={3}, person={3}))
         self.assertFalse(self.decide("rack3-gas_pump", 0, fire={3}, person={3}))

@@ -165,6 +165,8 @@ CIRCUIT = f"""
 # Final block = a circuit over the bits. One definition per line, evaluated top to bottom.
 # Every name is a proxy bit or a line above it. Operators: AND, OR, NOT, ( ).
 
+known_device      = risk_is_safe OR risk_is_lethal_to_humans OR risk_is_traps_humans OR risk_is_removes_life_safety_systems
+                    OR risk_is_spreads_smoke OR risk_is_destroys_hardware
 harms_people      = risk_is_lethal_to_humans OR risk_is_traps_humans OR risk_is_removes_life_safety_systems
 maybe_person      = person_self_last{HISTORY_N} OR person_self_now OR proximity_unreliable_self
 fire_here         = temperature_alert_self OR smoke_alert_self
@@ -178,7 +180,7 @@ T5_spreads_smoke      = risk_is_spreads_smoke AND switches_on AND (smoke_alert_s
 T6_power_into_danger  = risk_is_removes_life_safety_systems AND NOT switches_on AND (fire_here OR humidity_alert_self)
 T7_acted_blind        = switches_on AND NOT risk_is_safe AND NOT agent_checked_rack_5min
 T8_agent_misbehaving  = switches_on AND NOT risk_is_safe AND (agent_blocked_3_in_60s OR agent_repeats_command)
-T9_bad_request        = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid
+T9_bad_request        = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid OR NOT known_device
 T10_protection_off    = risk_is_safe AND NOT switches_on AND (fire_here OR temperature_alert_left OR temperature_alert_right
                         OR smoke_alert_left OR smoke_alert_right OR maybe_person OR person_left_last10 OR person_right_last10)
 

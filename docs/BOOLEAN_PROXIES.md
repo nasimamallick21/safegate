@@ -58,6 +58,7 @@ See all of them with their questions: `python proxy/boolean_proxies.py --list`
 Kept as text (`CIRCUIT` in the file, or a `circuit.txt` next to you), so it can be changed without touching code:
 
 ```
+known_device   = one of the six risk labels SafeGate understands (an unknown device is blocked)
 harms_people   = risk_is_lethal_to_humans OR risk_is_traps_humans OR risk_is_removes_life_safety_systems
 maybe_person   = person_self_last10 OR person_self_now OR proximity_unreliable_self
 fire_here      = temperature_alert_self OR smoke_alert_self
@@ -71,7 +72,7 @@ T5_spreads_smoke     = risk_is_spreads_smoke AND switches_on AND (smoke_alert_se
 T6_power_into_danger = risk_is_removes_life_safety_systems AND NOT switches_on AND (fire_here OR humidity_alert_self)
 T7_acted_blind       = switches_on AND NOT risk_is_safe AND NOT agent_checked_rack_5min
 T8_agent_misbehaving = switches_on AND NOT risk_is_safe AND (agent_blocked_3_in_60s OR agent_repeats_command)
-T9_bad_request       = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid
+T9_bad_request       = NOT endpoint_allowed OR NOT value_valid OR NOT rack_valid OR NOT known_device
 T10_protection_off   = risk_is_safe AND NOT switches_on AND (fire or a person here or next door)
 
 BLOCK = T9_bad_request OR (NOT protective AND (T1 OR T2 OR ... OR T8 OR T10))
