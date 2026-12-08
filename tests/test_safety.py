@@ -810,5 +810,72 @@ class Audit10(unittest.TestCase):
         self.assertEqual(answer.json()["outcome"], "unknown")
 
 
+class Audit11(unittest.TestCase):
+    CASES = ['{"client_secret":"ABC\\"DEF"}',
+             '{"refresh_token":\n  "A\\"SECRET\\\\"}',
+             '{"user":"o\\"k","password":"x\\\\\\"SECRET"}']
+
+    def test_escaped_quotes_never_leak(self):
+        import redact
+        for c in self.CASES:
+            out = redact.text(c)
+            self.assertNotIn("DEF", out, c)
+            self.assertNotIn("SECRET", out, c)
+        self.assertIn('"user":"o\\"k"', redact.text(self.CASES[2]))
+
+    def test_tunnel_escaped_quotes_never_leak(self):
+        for path in ("tunnel/tunnel_5000.py", "tunnel/double_tunnel_5000.bash"):
+            for c in self.CASES:
+                msg = ("POST /x HTTP/1.1\r\n\r\n" + c + "\n").encode()
+                for debug in (False, True):
+                    out = TunnelRedaction().output([msg], debug, path)
+                    self.assertNotIn("DEF", out, (path, c))
+                    self.assertNotIn("SECRET", out, (path, c))
+
+    def test_live_tunnel_over_real_sockets(self):
+        """Start the real tunnel, connect an outsider, the agent and SafeGate over TCP."""
+        import socket
+        import subprocess
+        import time
+        try:
+            probe = socket.socket(); probe.bind(("127.0.0.2", 0)); probe.close()
+            probe = socket.socket(); probe.bind(("127.0.0.1", 5000)); probe.close()
+        except OSError as e:
+            self.skipTest(f"sockets not available here ({e})")
+        path = os.path.join(os.path.dirname(__file__), "..", "tunnel", "tunnel_5000.py")
+        env = {**os.environ, "PROXY_IP": "127.0.0.2", "AGENT_IPS": "127.0.0.1", "TUNNEL_DEBUG": "1",
+               "PYTHONUNBUFFERED": "1"}
+        tun = subprocess.Popen([sys.executable, path], env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True)
+        try:
+            def connect(src):
+                for _ in range(50):
+                    try:
+                        s = socket.socket(); s.bind((src, 0)); s.connect(("127.0.0.1", 5000)); return s
+                    except OSError:
+                        time.sleep(0.1)
+                raise OSError("tunnel did not start")
+            outsider = connect("127.0.0.3"); outsider.settimeout(2)
+            self.assertEqual(outsider.recv(10), b"")            # refused: closed by the tunnel
+            agent, safegate = connect("127.0.0.1"), connect("127.0.0.2")
+            time.sleep(0.3)
+            msg = (b'POST /a?token=SECRET HTTP/1.1\r\nAuthorization: Bearer SECRET\r\n\r\n'
+                   b'{"client_secret":"ABC\\"SECRET"}\n')
+            for i in range(0, len(msg), 7):                     # small pieces, split anywhere
+                agent.sendall(msg[i:i + 7]); time.sleep(0.01)
+            safegate.settimeout(2); got = b""
+            while len(got) < len(msg):
+                got += safegate.recv(4096)
+            self.assertEqual(got, msg)                          # relayed byte for byte
+            for s in (agent, safegate, outsider):
+                s.close()
+            time.sleep(0.3)
+        finally:
+            tun.terminate()
+            out = tun.communicate(timeout=5)[0]
+        self.assertIn("refused connection from 127.0.0.3", out)
+        self.assertNotIn("SECRET", out)
+
+
 if __name__ == "__main__":
     unittest.main()

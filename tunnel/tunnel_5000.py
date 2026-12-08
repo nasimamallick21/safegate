@@ -21,7 +21,7 @@ DEBUG = os.environ.get("TUNNEL_DEBUG") == "1"     # 1 = print every line (creden
 # any header whose NAME looks like a credential: Authorization, Cookie, X-Auth-Token, X-Api-Key, ...
 SECRET_HEADER = re.compile(r"^\s*([A-Za-z0-9-]*(?:auth|token|secret|key|cookie|session|password|credential)[A-Za-z0-9-]*)\s*:", re.I)
 SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"
-                          r'|("[^"]*(?:token|secret|password|passwd|api_?key|auth|credential|session)[^"]*"\s*:\s*)"[^"]*"', re.I)
+                          r'|("(?:[^"\\]|\\.)*?(?:token|secret|password|passwd|api_?key|auth|credential|session)(?:[^"\\]|\\.)*"\s*:\s*)"(?:[^"\\]|\\.)*"', re.I)
 START_LINE = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /\S* HTTP/1\.[01]$|^HTTP/1\.[01] \d{3}\b")
 QUERY_VALUE = re.compile(r"([?&][^=&#\s]*=)[^&#\s]*")        # ?key=VALUE&key2=VALUE in any URL
 FORM_LINE = re.compile(r"^[^=&\s]+=[^&\s]*(?:&[^=&\s]+=[^&\s]*)*$")   # a form-encoded body line
@@ -59,7 +59,7 @@ class LineLog:
         out = []
         for line in lines:
             if self.hide_next and line.strip():
-                line = re.sub(r'^(\s*)"[^"]*"', r'\1"<hidden>"', line)
+                line = re.sub(r'^(\s*)"(?:[^"\\]|\\.)*"', r'\1"<hidden>"', line)
                 self.hide_next = False
             if KEY_AT_END.search(line):
                 self.hide_next = True

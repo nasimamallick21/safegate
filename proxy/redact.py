@@ -10,7 +10,7 @@ import re
 # any header whose NAME looks like a credential: Authorization, Cookie, X-Auth-Token, X-Api-Key, ...
 SECRET_HEADER = re.compile(r"^\s*([A-Za-z0-9-]*(?:auth|token|secret|key|cookie|session|password|credential)[A-Za-z0-9-]*)\s*:", re.I)
 SECRET_VALUE = re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"
-                          r'|("[^"]*(?:token|secret|password|passwd|api_?key|auth|credential|session)[^"]*"\s*:\s*)"[^"]*"', re.I)
+                          r'|("(?:[^"\\]|\\.)*?(?:token|secret|password|passwd|api_?key|auth|credential|session)(?:[^"\\]|\\.)*"\s*:\s*)"(?:[^"\\]|\\.)*"', re.I)
 QUERY_VALUE = re.compile(r"([?&][^=&#\s]*=)[^&#\s]*")
 FORM_LINE = re.compile(r"^[^=&\s]+=[^&\s]*(?:&[^=&\s]+=[^&\s]*)*$")
 
