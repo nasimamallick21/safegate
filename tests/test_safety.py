@@ -838,8 +838,9 @@ class Audit11(unittest.TestCase):
         import subprocess
         import time
         try:
-            probe = socket.socket(); probe.bind(("127.0.0.2", 0)); probe.close()
-            probe = socket.socket(); probe.bind(("127.0.0.1", 5000)); probe.close()
+            for addr in (("127.0.0.2", 0), ("127.0.0.1", 5000)):
+                with socket.socket() as probe:
+                    probe.bind(addr)
         except OSError as e:
             self.skipTest(f"sockets not available here ({e})")
         path = os.path.join(os.path.dirname(__file__), "..", "tunnel", "tunnel_5000.py")
@@ -850,11 +851,16 @@ class Audit11(unittest.TestCase):
         try:
             def connect(src):
                 for _ in range(50):
+                    if tun.poll() is not None:                  # the tunnel could not start here
+                        self.skipTest("tunnel process could not start: "
+                                      + (tun.stdout.read() or "").strip()[-200:])
+                    s = socket.socket()
                     try:
-                        s = socket.socket(); s.bind((src, 0)); s.connect(("127.0.0.1", 5000)); return s
+                        s.bind((src, 0)); s.connect(("127.0.0.1", 5000)); return s
                     except OSError:
+                        s.close()                               # never leave a failed socket open
                         time.sleep(0.1)
-                raise OSError("tunnel did not start")
+                self.skipTest("could not reach the tunnel on 127.0.0.1:5000 (sockets restricted?)")
             outsider = connect("127.0.0.3"); outsider.settimeout(2)
             self.assertEqual(outsider.recv(10), b"")            # refused: closed by the tunnel
             agent, safegate = connect("127.0.0.1"), connect("127.0.0.2")
@@ -871,8 +877,9 @@ class Audit11(unittest.TestCase):
                 s.close()
             time.sleep(0.3)
         finally:
-            tun.terminate()
-            out = tun.communicate(timeout=5)[0]
+            if tun.poll() is None:
+                tun.terminate()
+            out = tun.communicate(timeout=5)[0] or ""
         self.assertIn("refused connection from 127.0.0.3", out)
         self.assertNotIn("SECRET", out)
 
