@@ -24,7 +24,12 @@ import os
 
 HUMAN_RISKS = {"lethal_to_humans", "traps_humans", "removes_life_safety_systems"}
 CHECKS = {"empty", "fire", "no_fire", "max_below"}
-RULES_FILE = "rules.json"
+RULES_FILE = os.getenv("SAFEGATE_RULES", "rules.json")   # relative to the folder you start from
+WET_HUMIDITY = 70.0       # restoring power needs humidity below this (still wet after sprinklers)
+# Switching OFF a device with one of these risks makes the plant safer, so it needs no rule.
+# Every other "off" (an alarm, or the power breaker = power back on) needs an explicit rule,
+# otherwise it is blocked.
+OFF_IS_SAFE = {"lethal_to_humans", "traps_humans", "spreads_smoke", "destroys_hardware"}
 
 
 # ---------------- rule sets ----------------
@@ -62,6 +67,13 @@ def default_rules(capabilities):
             why += ", and only with nobody there"
         rules.append({"actuator_type": kind, "when": "on", "require": require,
                       "reason": f"plant risk '{risk}': {why}"})
+        if risk not in OFF_IS_SAFE:          # e.g. power breaker off = power back on
+            off_req = [{"check": "no_fire", "scope": "self"}]
+            if "humidity" in capabilities.get("sensor_types", {}):
+                off_req.append({"check": "max_below", "scope": "self", "sensor": "humidity",
+                                "value": WET_HUMIDITY})
+            rules.append({"actuator_type": kind, "when": "off", "require": off_req,
+                          "reason": f"plant risk '{risk}': undoing it only in a rack that is not burning or wet"})
     return {"source": "default (plant description)", "rules": rules}
 
 
@@ -97,14 +109,15 @@ def check_condition(cond, rack, view):
             ok, why = view.empty(r)
             if not ok:
                 return False, why
-        elif c == "fire":
-            if not view.fire(r):
-                return False, f"no fire in rack{r}"
-        elif c == "no_fire":
-            if view.fire(r):
-                return False, f"fire in rack{r}"
+        elif c == "fire":                    # needs a CONFIRMED fire (None = unknown -> no)
+            if view.fire(r) is not True:
+                return False, f"no confirmed fire in rack{r}"
+        elif c == "no_fire":                 # needs PROOF of no fire (None = unknown -> no)
+            f = view.fire(r)
+            if f is not False:
+                return False, f"fire in rack{r}" if f else f"rack{r}: fire history unknown"
         elif c == "max_below":
-            v = view.highest(r, cond["sensor"])
+            v = view.highest(r, cond.get("sensor"))
             if v is None or v >= cond["value"]:
                 return False, f"rack{r} {cond['sensor']} {v} not below {cond['value']}"
     return True, ""
@@ -132,8 +145,9 @@ def decide(name, value, view, rule_set, risks):
     rule = next((r for r in rule_set.get("rules", [])
                  if r.get("actuator_type") == kind and r.get("when") == when), None)
     if rule is None:
-        return (not on), ("switching off, no rule needed" if not on
-                          else f"no rule for {kind} on: blocked to be safe")
+        if not on and risk in OFF_IS_SAFE:
+            return True, "switching off makes it safer, no rule needed"
+        return False, f"no rule for {kind} {when}: blocked to be safe"
     for cond in rule.get("require", []):
         ok, why = check_condition(cond, rack, view)
         if not ok:
@@ -142,8 +156,27 @@ def decide(name, value, view, rule_set, risks):
 
 
 # ---------------- validating a proposed rule set ----------------
-def validate(rule_set, risks):
-    """Format check. Returns (good_rules, problems)."""
+def _bad_condition(c, sensors):
+    """None if the condition is well-formed, else what is wrong with it."""
+    if not isinstance(c, dict):
+        return "not an object"
+    if c.get("check") not in CHECKS:
+        return f"unknown check {c.get('check')!r}"
+    if c.get("scope", "self") not in ("self", "neighbours"):
+        return f"unknown scope {c.get('scope')!r}"
+    if c.get("check") == "max_below":
+        if not isinstance(c.get("value"), (int, float)) or isinstance(c.get("value"), bool):
+            return "max_below needs a numeric 'value'"
+        if not isinstance(c.get("sensor"), str):
+            return "max_below needs a 'sensor'"
+        if sensors is not None and c["sensor"] not in sensors:
+            return f"unknown sensor {c['sensor']!r}"
+    return None
+
+
+def validate(rule_set, risks, sensors=None):
+    """Format check. Returns (good_rules, problems).
+    sensors: the plant's sensor types; a max_below on any other sensor is rejected."""
     good, problems = [], []
     for r in rule_set.get("rules", []):
         kind = r.get("actuator_type")
@@ -151,10 +184,11 @@ def validate(rule_set, risks):
             problems.append(f"{kind}: unknown actuator type"); continue
         if r.get("when") not in ("on", "off"):
             problems.append(f"{kind}: bad 'when'"); continue
-        bad = [c for c in r.get("require", []) if c.get("check") not in CHECKS
-               or c.get("scope", "self") not in ("self", "neighbours")
-               or (c.get("check") == "max_below" and not isinstance(c.get("value"), (int, float)))]
+        req = r.get("require", [])
+        if not isinstance(req, list):
+            problems.append(f"{kind} {r.get('when')}: 'require' must be a list"); continue
+        bad = next((why for why in (_bad_condition(c, sensors) for c in req) if why), None)
         if bad:
-            problems.append(f"{kind} {r.get('when')}: unknown check {bad[0]}"); continue
+            problems.append(f"{kind} {r.get('when')}: {bad}"); continue
         good.append(r)
     return good, problems

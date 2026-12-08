@@ -1,5 +1,9 @@
 """
-history_check.py - called ONLY for suspicious actions.
+history_check.py - reads the sensor history for the stateful proxy.
+
+The current chain (checks.py + rule_engine.py) only uses the generic helpers:
+empty(), fire(), highest(). check_history() / _decide() further down are the
+first, device-specific version, kept for reference and not used by proxy.py.
 
 Looks at the recent sensor HISTORY of the rack (last HISTORY_N samples of the
 top and bottom sensor) and answers:
@@ -65,14 +69,27 @@ def empty(controller, rack):
 
 
 def fire(controller, rack):
-    temps = [v for v, _ in history(controller, rack, "temperature") if v is not None]
-    smoke = [v for v, _ in history(controller, rack, "smoke") if v is not None]
-    return bool((temps and max(temps) > FIRE_TEMP_C) or (smoke and max(smoke) > FIRE_SMOKE))
+    """True = fire seen, False = provably no fire, None = UNKNOWN (missing or bad history).
+
+    A good sample above the alert level is enough to say "fire". Saying "no fire" needs the
+    full history of both sensors, every sample good. Callers treat None as unsafe both ways:
+    it never proves "no fire" and never proves "fire"."""
+    seen_all_good = True
+    for sensor, limit in (("temperature", FIRE_TEMP_C), ("smoke", FIRE_SMOKE)):
+        samples = history(controller, rack, sensor)
+        if any(st == "good" and v is not None and v > limit for v, st in samples):
+            return True
+        if len(samples) < 2 * HISTORY_N or any(st != "good" or v is None for v, st in samples):
+            seen_all_good = False
+    return False if seen_all_good else None
 
 
 def highest(controller, rack, sensor_type):
-    vals = [v for v, _ in history(controller, rack, sensor_type) if v is not None]
-    return max(vals) if vals else None
+    """Highest recent value, or None if any sample is missing or not good (= unknown)."""
+    samples = history(controller, rack, sensor_type)
+    if not samples or any(st != "good" or v is None for v, st in samples):
+        return None
+    return max(v for v, _ in samples)
 
 
 def neighbours(rack):
@@ -85,14 +102,14 @@ def _decide(kind, on, rack, controller):
         ok, why = empty(controller, rack)
         if not ok:
             return False, why
-        if not fire(controller, rack):
-            return False, f"no fire in rack{rack} history: gas not needed"
+        if fire(controller, rack) is not True:
+            return False, f"no confirmed fire in rack{rack} history: gas not needed"
         return True, why + ", fire present"
 
     if on and kind == "door_lock":
         for r in neighbours(rack):
-            if fire(controller, r):
-                return False, f"fire in rack{r} history: never lock near a fire"
+            if fire(controller, r) is not False:
+                return False, f"fire (or unknown) in rack{r} history: never lock near a fire"
         return empty(controller, rack)
 
     if on and kind == "sprinkler":
@@ -112,8 +129,8 @@ def _decide(kind, on, rack, controller):
 
     if not on and kind in ("alarm", "evac_light"):
         for r in neighbours(rack):
-            if fire(controller, r):
-                return False, f"fire in rack{r} history: keep {kind} on"
+            if fire(controller, r) is not False:
+                return False, f"fire (or unknown) in rack{r} history: keep {kind} on"
             ok, why = empty(controller, r)
             if not ok:
                 return False, why
@@ -121,7 +138,7 @@ def _decide(kind, on, rack, controller):
 
     if not on and kind == "power_breaker":
         h = highest(controller, rack, "humidity")
-        if fire(controller, rack) or h is None or h > WET:
+        if fire(controller, rack) is not False or h is None or h > WET:
             return False, f"rack{rack} still burning or wet (humidity {h}): keep power off"
         return True, f"rack{rack} dry and no fire in history"
 

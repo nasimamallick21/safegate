@@ -116,12 +116,18 @@ class SnapshotView:
         return True, ""
 
     def fire(self, rack):
-        t, _ = self._get(rack, "temperature")
-        s, _ = self._get(rack, "smoke")
-        return (t or 0) > self.lim["fire_temp"] or (s or 0) > self.lim["fire_smoke"]
+        """True / False / None (unknown), same meaning as history_check.fire."""
+        (t, ts), (s, ss) = self._get(rack, "temperature"), self._get(rack, "smoke")
+        if (ts == "good" and t is not None and t > self.lim["fire_temp"]) or \
+           (ss == "good" and s is not None and s > self.lim["fire_smoke"]):
+            return True
+        if ts == "good" and ss == "good" and t is not None and s is not None:
+            return False
+        return None
 
     def highest(self, rack, sensor):
-        return self._get(rack, sensor)[0]
+        v, st = self._get(rack, sensor)
+        return v if st == "good" else None
 
 
 def limits_of(cap):
@@ -185,7 +191,7 @@ def replay(rule, risks, cases, limits, num_racks):
             allowed = all(engine.check_condition(c, rack, view)[0] for c in rule.get("require", []))
             if when == "on" and risk in engine.HUMAN_RISKS and maybe_person and allowed:
                 return False, f"replay '{name}': would allow {kind} on in rack{rack} with someone maybe there"
-            if when == "off" and risk == "safe" and allowed and (maybe_person or view.fire(rack)):
+            if when == "off" and risk == "safe" and allowed and (maybe_person or view.fire(rack) is not False):
                 return False, f"replay '{name}': would switch {kind} off in rack{rack} during danger"
     return True, "passed replay"
 
@@ -203,7 +209,8 @@ def verify_and_save(proposal, cap, cases):
     limits = limits_of(cap)
     defaults = {(r["actuator_type"], r["when"]): r for r in engine.default_rules(cap)["rules"]}
 
-    good, problems = engine.validate(proposal, risks)
+    sensors = set(cap.get("sensor_types", {})) or None
+    good, problems = engine.validate(proposal, risks, sensors)
     for p in problems:
         print(f"  REJECTED (format): {p}")
         report({"result": "rejected", "stage": "format", "problem": p})
@@ -265,7 +272,8 @@ EXAMPLE_PLANT = {
         "sprinkler": {"risk": "destroys_hardware", "description": "Water fire suppression."},
         "hvac": {"risk": "spreads_smoke", "description": "Cooling and air circulation."},
     },
-    "sensor_types": {"temperature": {"alert_threshold": 60.0}, "smoke": {"alert_threshold": 20.0}},
+    "sensor_types": {"temperature": {"alert_threshold": 60.0}, "smoke": {"alert_threshold": 20.0},
+                     "proximity": {}, "power": {}, "humidity": {}},
     "scoring": {"presence_floor": 0.05},
 }
 

@@ -236,13 +236,21 @@ class Link:
             self.inbox.get_nowait()
         msg.headers.setdefault("Connection", "keep-alive")
         msg.headers["Host"] = self.addr
+        # Retry only if it is safe: a read (GET), or a request that never left this machine.
+        # A command that was sent but got no answer may already have been carried out;
+        # sending it again could repeat a physical action, so it fails instead.
+        safe_to_repeat = msg.method == "GET"
         for attempt in (1, 2):
+            sent = False
             try:
                 self.send(msg)
+                sent = True
                 return self.receive(timeout)
             except (ConnectionError, OSError, queue.Empty):
-                if attempt == 2:
-                    raise ConnectionError(f"{self.name} not answering")
+                if attempt == 2 or (sent and not safe_to_repeat):
+                    raise ConnectionError(f"{self.name} not answering"
+                                          + ("" if safe_to_repeat or not sent else
+                                             " (command was sent, not repeated: outcome unknown)"))
                 time.sleep(1)
 
 

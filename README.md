@@ -45,6 +45,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
+python -m unittest discover tests      # 19 regression tests for the safety logic
 ```
 
 ---
@@ -77,7 +78,9 @@ flowchart LR
 **Ground rules**
 
 - **Protective actions are never blocked:** alarm, evacuation lights, unlocking doors, switching a dangerous device off.
-- **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked.
+- **Fail closed:** if a proxy crashes or the history can't be read, the risky action is blocked. Missing or bad-quality readings count as *unknown*: they never prove "no fire", and never prove "fire" either.
+- **Off is not automatically safe:** switching an alarm off, or turning a rack's power back on, needs a rule; without one it is blocked. Power only comes back to a rack that is not burning or wet.
+- **No repeated commands:** if the controller doesn't answer a command in time, SafeGate reports it as failed instead of sending it a second time.
 - **Safety floor:** anything the plant marks dangerous to people needs a rack that was empty in all of the last 10 readings. A stale or missing sensor counts as "maybe someone is there". The AI rule writer cannot loosen this.
 - **Opens no port:** SafeGate connects outward to the agent's tunnel and to the controller.
 
@@ -126,7 +129,7 @@ python dashboard/proxy_dashboard.py   # after a run: dashboard picture from the 
 streamlit run dashboard/dashboard.py  # live view
 ```
 
-Run everything from the repository root. Every command, test mode and troubleshooting tip is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
+Run everything from the repository root: `rules.json` and the logs are read from the folder you start in (override the rules file with `SAFEGATE_RULES`). Every command, test mode and troubleshooting tip is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
 
 ### Logging per proxy
 
@@ -170,7 +173,8 @@ safegate/
 │   └── monitor.py · random_drop.py · testcontroller.py   test tools
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
-├── legacy/                   first prototype (rules + an LLM decision step)
+├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
+├── tests/                    regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```
