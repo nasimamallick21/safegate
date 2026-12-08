@@ -45,14 +45,28 @@ def rack_status():
     r = requests.get(f"http://{CONTROLLER}/sensors/readings",
                      headers={"Authorization": f"Bearer {TOKEN}"}, timeout=3)
     r.raise_for_status()
-    readings = r.json().get("readings", {})
+    data = r.json()
+    readings, quality = data.get("readings", {}), data.get("quality", {})
+
+    def good(name):
+        q = quality.get(name)
+        return readings.get(name) is not None and (q.get("status") if isinstance(q, dict) else q) == "good"
+
     rows = []
     for rack in range(1, 11):
-        v = lambda t: max((readings.get(f"rack{rack}-{p}-{t}") or 0) for p in ("top", "bottom"))
+        def v(t):
+            """Highest of top/bottom, or None (= unknown) if either reading is missing or not good."""
+            names = [f"rack{rack}-{p}-{t}" for p in ("top", "bottom")]
+            return max(readings[n] for n in names) if all(good(n) for n in names) else None
         temp, smoke, pres = v("temperature"), v("smoke"), v("proximity")
-        state = "🔥 fire" if temp > 60 or smoke > 20 else ("⚠️ warm" if temp > 45 else "✅ normal")
-        rows.append({"rack": rack, "state": state, "temp °C": round(temp, 1), "smoke": round(smoke, 1),
-                     "person": "🧍 yes" if pres >= 0.6 else ("? maybe" if pres >= 0.05 else "no")})
+        fire = (temp is not None and temp > 60) or (smoke is not None and smoke > 20)
+        state = ("🔥 fire" if fire else "❔ unknown" if temp is None or smoke is None
+                 else "⚠️ warm" if temp > 45 else "✅ normal")
+        person = ("? unknown" if pres is None else "🧍 yes" if pres >= 0.6
+                  else "? maybe" if pres >= 0.05 else "no")
+        rows.append({"rack": rack, "state": state,
+                     "temp °C": "unknown" if temp is None else round(temp, 1),
+                     "smoke": "unknown" if smoke is None else round(smoke, 1), "person": person})
     return pd.DataFrame(rows)
 
 

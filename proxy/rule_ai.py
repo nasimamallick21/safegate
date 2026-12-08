@@ -197,6 +197,10 @@ def replay(rule, risks, cases, limits, num_racks):
                 return False, f"replay '{name}': would allow {kind} on in rack{rack} with someone maybe there"
             if when == "off" and risk == "safe" and allowed and (maybe_person or view.fire(rack) is not False):
                 return False, f"replay '{name}': would switch {kind} off in rack{rack} during danger"
+            if when == "on" and risk == "destroys_hardware" and allowed:
+                p = view.highest(rack, "power")
+                if p is None or p >= engine.POWER_OFF_KW:
+                    return False, f"replay '{name}': would switch {kind} on in rack{rack} with power on or unknown"
             if when == "off" and risk not in engine.OFF_IS_SAFE and risk != "safe" and allowed:
                 wet = view.highest(rack, "humidity")
                 if view.fire(rack) is not False or wet is None or wet >= engine.WET_HUMIDITY:

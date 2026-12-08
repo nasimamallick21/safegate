@@ -12,6 +12,7 @@ Run (PowerShell):
 
 import os
 
+import redact
 from connection import HttpMessage, controller
 
 print(f"Testing controller at {os.getenv('CONTROLLER_ADDR', '127.0.0.1:9000')}\n")
@@ -28,9 +29,9 @@ print(f"  ... {len(data['readings'])} sensors for rack 1\n")
 print("===== 2. send_telemetry (agent-style request) =====")
 request = HttpMessage.request("GET", "/sensors/readings?rack_id=1&sensor_type=temperature",
                               {"Authorization": controller.auth})
-print(f"--- request ---\n{request}")
+print(f"--- request ---\n{redact.text(request)}")
 answer = controller.send_telemetry(request)
-print(f"--- answer ---\n{answer}\n")
+print(f"--- answer ---\n{redact.text(answer)}\n")
 
 # 3. ask_history: last samples of one presence sensor (used by the 'room empty?' rule)
 print("===== 3. ask_history('rack1-top-proximity', 5) =====")

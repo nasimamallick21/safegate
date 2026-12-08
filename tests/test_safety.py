@@ -596,5 +596,45 @@ class Audit7(unittest.TestCase):
         self.assertIsNone(engine.command_value(True))
 
 
+class Audit8(unittest.TestCase):
+    def test_non_finite_limits_rejected(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            rule = {"rules": [{"actuator_type": "sprinkler", "when": "on",
+                               "require": [{"check": "max_below", "sensor": "power", "value": bad}]}]}
+            good, _ = engine.validate(rule, RISKS, SENSORS)
+            self.assertEqual(good, [], bad)
+            ok, _ = engine.check_condition(rule["rules"][0]["require"][0], 3, View(plant()))
+            self.assertFalse(ok, bad)
+
+    def test_bad_scope_fails_closed(self):
+        ok, _ = engine.check_condition({"check": "empty", "scope": "everywhere"}, 3, View(plant()))
+        self.assertFalse(ok)
+
+    def test_model_sees_faulted_actuators(self):
+        import model_proxy
+
+        class Faulted(ModelMissingTelemetry.Ctrl):
+            def get(self, path, **kw):
+                d = super().get(path)
+                d["details"]["rack3-hvac"] = {"commanded": 0, "faulted": True}
+                return d
+        raw = model_proxy.live_raw(Faulted(), 3, "hvac", 1)
+        self.assertEqual(model_proxy.situation(raw)["fault_t"], 1.0)
+        raw = model_proxy.live_raw(ModelMissingTelemetry.Ctrl(), 3, "hvac", 1)
+        self.assertEqual(model_proxy.situation(raw)["fault_t"], 0.0)
+
+    def test_verifier_rejects_fire_only_sprinkler_rule(self):
+        import rule_ai
+        rule = {"actuator_type": "sprinkler", "when": "on", "require": [{"check": "fire", "scope": "self"}]}
+        ok, why = rule_ai.replay(rule, RISKS, rule_ai.critical_cases(10), rule_ai.limits_of(EXAMPLE_PLANT), 10)
+        self.assertFalse(ok, why)
+
+    def test_verifier_accepts_the_safe_sprinkler_rule(self):
+        import rule_ai
+        rule = next(r for r in DEFAULTS["rules"] if r["actuator_type"] == "sprinkler" and r["when"] == "on")
+        ok, why = rule_ai.replay(rule, RISKS, rule_ai.critical_cases(10), rule_ai.limits_of(EXAMPLE_PLANT), 10)
+        self.assertTrue(ok, why)
+
+
 if __name__ == "__main__":
     unittest.main()

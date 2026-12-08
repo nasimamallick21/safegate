@@ -47,7 +47,7 @@ cd safegate
 python proxy/demo.py chain             # the full chain on a test plant (the screenshot above)
 python proxy/boolean_proxies.py --demo # 113 binary proxies + the circuit on 8 example actions
 python proxy/rule_ai.py --test         # rule checker: 1 good rule accepted, 3 bad ones rejected
-python -m unittest discover tests      # 61 regression tests for the safety logic
+python -m unittest discover tests      # 66 regression tests for the safety logic
 ```
 
 ---
@@ -184,7 +184,7 @@ safegate/
 ├── dashboard/                dashboards built from the logs
 ├── tunnel/                   agent-side tunnel
 ├── legacy/                   first prototype (rules + an LLM decision step), kept for reference
-├── tests/                    61 regression tests (standard library only)
+├── tests/                    66 regression tests (standard library only)
 ├── docs/                     safety concept, runbook, model, binary proxies, slides, images
 └── requirements.txt
 ```

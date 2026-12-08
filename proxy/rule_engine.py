@@ -20,6 +20,7 @@ endangers people requires "empty" on its own rack, whatever the rules say.
 """
 
 import json
+import math
 import os
 
 HUMAN_RISKS = {"lethal_to_humans", "traps_humans", "removes_life_safety_systems"}
@@ -143,7 +144,8 @@ def check_condition(cond, rack, view):
                 return False, f"fire in rack{r}" if f else f"rack{r}: fire history unknown"
         elif c == "max_below":
             v, limit = view.highest(r, cond.get("sensor")), cond.get("value")
-            if v is None or not isinstance(limit, (int, float)) or v >= limit:
+            if v is None or not isinstance(limit, (int, float)) or isinstance(limit, bool) \
+                    or not math.isfinite(limit) or v >= limit:
                 return False, f"rack{r} {cond.get('sensor')} {v} not below {limit}"
         else:                                # a check nobody implemented never counts as passed
             return False, f"unknown check {c!r}: blocked"
@@ -216,8 +218,9 @@ def _bad_condition(c, sensors):
     if c.get("scope", "self") not in ("self", "neighbours"):
         return f"unknown scope {c.get('scope')!r}"
     if c.get("check") == "max_below":
-        if not isinstance(c.get("value"), (int, float)) or isinstance(c.get("value"), bool):
-            return "max_below needs a numeric 'value'"
+        if not isinstance(c.get("value"), (int, float)) or isinstance(c.get("value"), bool) \
+                or not math.isfinite(c["value"]):
+            return "max_below needs a finite numeric 'value'"
         if not isinstance(c.get("sensor"), str):
             return "max_below needs a 'sensor'"
         if sensors is not None and c["sensor"] not in sensors:

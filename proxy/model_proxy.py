@@ -201,6 +201,7 @@ def live_raw(controller, rack, act, val, num_racks=None):
             if st is None:
                 raise IncompleteTelemetry(f"rack{r}-{a} state missing")
             if isinstance(st, dict):
+                raw[f"{s}_{a}_fault"] = int(bool(st.get("faulted")))     # as in the training data
                 st = st.get("commanded", st.get("value", st.get("effective")))
             raw[f"{s}_{a}_cmd"] = st
     cur = raw.get(f"t_{act}_cmd")
